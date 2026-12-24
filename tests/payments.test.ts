@@ -4,7 +4,7 @@ import { routeStatus } from "@/lib/catalog";
 
 const VALID = "0x1111111111111111111111111111111111111111";
 const ZERO = "0x0000000000000000000000000000000000000000";
-/** The address the testnet phase used as a demo receiver. */
+/** The address the testnet phase used as a testnet receiver. */
 const OLD_DEMO_BURN = "0x000000000000000000000000000000000000dEaD";
 
 const original = process.env.USDC_RECEIVER;
@@ -34,7 +34,7 @@ describe("paymentReceiver", () => {
     }
   });
 
-  it("never falls back to the old demo burn address", () => {
+  it("never falls back to the old testnet burn address", () => {
     process.env.USDC_RECEIVER = OLD_DEMO_BURN;
     expect(paymentReceiver()).toBeNull();
     expect(paymentsEnabled()).toBe(false);

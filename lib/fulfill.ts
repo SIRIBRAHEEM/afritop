@@ -1,12 +1,21 @@
-import { getOrder, updateOrder, type Order } from "@/lib/store";
+import {
+  claimFulfillment,
+  getOrder,
+  releaseFulfillment,
+  updateOrder,
+  type Order,
+} from "@/lib/store";
 import { getCountry } from "@/lib/catalog";
-import { resolveVendor } from "@/lib/vendors";
-import type { VendRequest } from "@/lib/vendors/types";
+import { isTestnetOrder } from "@/lib/chains";
+import { resolveVendor, strictDelivery } from "@/lib/vendors";
+import type { VendRequest, VendResult } from "@/lib/vendors/types";
 
 /** Generate a standard 20-digit prepaid electricity token, grouped like "1234-5678-…". */
 function generateElectricityToken(): string {
+  const bytes = new Uint8Array(20);
+  globalThis.crypto.getRandomValues(bytes);
   let digits = "";
-  for (let i = 0; i < 20; i++) digits += Math.floor(Math.random() * 10);
+  for (const b of bytes) digits += String(b % 10);
   return digits.replace(/(.{4})/g, "$1-").slice(0, 24);
 }
 
@@ -14,79 +23,134 @@ function generateElectricityToken(): string {
  * Marks an order as paid and executes delivery through the vendor layer
  * (`lib/vendors`).
  *
- *  - A configured vendor → its real result (delivered / failed, with the
- *    vendor's reference and, for electricity, the meter token).
- *  - airtime with no vendor at all → FAIL. The customer has paid real USDC on
- *    Arc mainnet, so we surface a failure for refund instead of inventing airtime.
- *  - data / electricity with no vendor for that country → the clearly-labelled
- *    simulated pipeline (`simulated: true`), so nothing simulated is ever
- *    reported as a plain, unqualified delivery.
+ *  - Arc testnet always takes the testnet path. It never resolves or
+ *    calls a vendor, even when live vendor credentials are configured.
+ *  - On Arc mainnet, a configured vendor returns its real result.
+ *  - Mainnet airtime with no vendor fails for refund instead of inventing a
+ *    top-up. Other mainnet routes without a vendor stay clearly simulated.
+ *
+ * Concurrency: an atomic claim (see lib/store) ensures only one caller
+ * vends. "delivered" and "failed" are terminal for automatic paths - a
+ * failed order is never re-vended by a retry or webhook replay, because
+ * the vendor may have delivered while reporting an error.
  */
 export async function fulfillOrder(orderId: string): Promise<Order> {
   const order = await getOrder(orderId);
   if (!order) throw new Error("Order not found");
-  // Only fully-delivered orders are terminal. If an order is already "paid"
-  // (e.g. a retry arrived mid-fulfilment), resume delivery instead of bailing,
-  // so we never leave an order stuck in the "paid" state.
-  if (order.status === "delivered") return order;
+  if (order.status === "delivered" || order.status === "failed") return order;
 
-  await updateOrder(orderId, { status: "paid" });
-  console.log("[fulfill] order", orderId, "service", order.service, "recipient", order.recipient, "amount", order.amountLocal, order.currency);
-
-  const country = getCountry(order.countryCode);
-  const request: VendRequest = {
-    orderId: order.id,
-    service: order.service,
-    countryCode: order.countryCode,
-    currency: order.currency,
-    networkId: order.provider.id,
-    recipient: order.recipient,
-    phonePrefix: country?.phonePrefix ?? "",
-    amountLocal: order.amountLocal,
-    bundleId: order.bundleId,
-  };
-
-  const vendor = resolveVendor(request);
-
-  if (vendor) {
-    console.log("[fulfill] vending via", vendor.id, "for", order.service, order.countryCode);
-    const result = await vendor.vend(request);
-    console.log("[fulfill]", vendor.id, "result", JSON.stringify(result));
-    await updateOrder(orderId, {
-      status: result.delivered ? "delivered" : "failed",
-      simulated: false,
-      providerRef: result.ref,
-      token: result.token,
-      message: result.message,
-    });
-  } else if (order.service === "airtime") {
-    // Real money, no delivery path. This must surface as a failure so it gets
-    // refunded — never as a fake "delivered" credit.
-    await updateOrder(orderId, {
-      status: "failed",
-      message:
-        "Airtime delivery isn't configured on this server, so the top-up couldn't be sent. Contact support for a refund.",
-    });
-  } else if (order.service === "electricity") {
-    const token = generateElectricityToken();
-    await updateOrder(orderId, {
-      status: "delivered",
-      simulated: true,
-      token,
-      message:
-        "Simulated token — no vending partner is connected for your country yet, so this token isn't valid on your meter. Contact support for a refund.",
-    });
-  } else {
-    // data bundles
-    await updateOrder(orderId, {
-      status: "delivered",
-      simulated: true,
-      message:
-        "Simulated data bundle — no vending partner is connected for your country yet, so no bundle was issued. Contact support for a refund.",
-    });
+  const claimed = await claimFulfillment(orderId);
+  if (!claimed) {
+    // Another caller is fulfilling this order right now. Return the current
+    // state instead of vending a second time.
+    const current = await getOrder(orderId);
+    if (!current) throw new Error("Order not found");
+    return current;
   }
 
-  const fresh = await getOrder(orderId);
-  if (!fresh) throw new Error("Order missing after fulfillment");
-  return fresh;
+  try {
+    // Re-read under the claim: the order may have settled while we waited.
+    const fresh0 = await getOrder(orderId);
+    if (!fresh0) throw new Error("Order not found");
+    if (fresh0.status === "delivered" || fresh0.status === "failed") return fresh0;
+
+    await updateOrder(orderId, { status: "paid" });
+    // Never log the recipient (phone/meter) or vendor tokens.
+    console.log("[fulfill] order", orderId, "service", fresh0.service, "country", fresh0.countryCode);
+
+    const country = getCountry(fresh0.countryCode);
+    const request: VendRequest = {
+      orderId: fresh0.id,
+      service: fresh0.service,
+      countryCode: fresh0.countryCode,
+      currency: fresh0.currency,
+      networkId: fresh0.provider.id,
+      recipient: fresh0.recipient,
+      phonePrefix: country?.phonePrefix ?? "",
+      amountLocal: fresh0.amountLocal,
+      bundleId: fresh0.bundleId,
+    };
+
+    const testnet = isTestnetOrder(fresh0);
+    const vendor = testnet ? undefined : resolveVendor(request);
+
+    if (testnet) {
+      // Defence in depth: checkout and confirmation already lock the mode,
+      // but fulfilment is the last gate before real money can be spent with
+      // a vendor. Branch here, before vendor resolution, every time.
+      const token =
+        fresh0.service === "electricity" ? generateElectricityToken() : undefined;
+      await updateOrder(orderId, {
+        status: "delivered",
+        simulated: true,
+        providerRef: undefined,
+        token,
+        message:
+          fresh0.service === "electricity"
+            ? "Delivered on Arc Testnet. This token will not work on your meter and no real electricity was delivered."
+            : `Delivered on Arc Testnet. No real ${fresh0.service} was delivered. Switch to Arc Mainnet when you are ready for a real top-up.`,
+      });
+    } else if (vendor) {
+      console.log("[fulfill] vending via", vendor.id, "for", fresh0.service, fresh0.countryCode);
+      let result: VendResult;
+      try {
+        result = await vendor.vend(request);
+      } catch (err) {
+        // A vendor throw must become a recorded failure, not a stuck "paid".
+        console.error("[fulfill] vendor threw", vendor.id, err);
+        result = { delivered: false, message: "Delivery failed. Please contact support for a refund." };
+      }
+      console.log(
+        "[fulfill]",
+        vendor.id,
+        "result delivered=",
+        result.delivered,
+        "processing=",
+        Boolean(result.processing),
+        "ref=",
+        result.ref ?? "-",
+      );
+      await updateOrder(orderId, {
+        status: result.delivered ? "delivered" : result.processing ? "processing" : "failed",
+        simulated: false,
+        providerRef: result.ref,
+        token: result.token,
+        message: result.processing
+          ? "Your payment is confirmed and the vendor is completing delivery. Check this receipt again in a few minutes."
+          : result.message,
+      });
+    } else if (fresh0.service === "airtime" || strictDelivery()) {
+      // Real money, no delivery path. This must surface as a failure so it gets
+      // refunded - never as a fake "delivered" credit.
+      await updateOrder(orderId, {
+        status: "failed",
+        simulated: false,
+        message:
+          "Delivery isn't available for this top-up right now, so it couldn't be sent. Contact support for a refund.",
+      });
+    } else if (fresh0.service === "electricity") {
+      const token = generateElectricityToken();
+      await updateOrder(orderId, {
+        status: "delivered",
+        simulated: true,
+        token,
+        message:
+          "Simulated token - no vending partner is connected for your country yet, so this token isn't valid on your meter. Contact support for a refund.",
+      });
+    } else {
+      // data bundles
+      await updateOrder(orderId, {
+        status: "delivered",
+        simulated: true,
+        message:
+          "Simulated data bundle - no vending partner is connected for your country yet, so no bundle was issued. Contact support for a refund.",
+      });
+    }
+
+    const fresh = await getOrder(orderId);
+    if (!fresh) throw new Error("Order missing after fulfillment");
+    return fresh;
+  } finally {
+    await releaseFulfillment(orderId);
+  }
 }

@@ -1,10 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createWalletClient, custom, getAddress, parseUnits, type EIP1193Provider } from "viem";
-import { USDC_CHAINS, ERC20_TRANSFER_ABI, getUsdcChain, type UsdcChain } from "@/lib/chains";
-import { confirmUsdcPayment, WALLET_INSTALLS, withTimeout } from "@/lib/web3";
+import {
+  ERC20_TRANSFER_ABI,
+  getUsdcChain,
+  getUsdcChainByNetwork,
+  type ArcNetwork,
+} from "@/lib/chains";
+import { useNetworkMode } from "@/components/NetworkMode";
+import { confirmUsdcPayment, ensureChain, WALLET_INSTALLS, withTimeout } from "@/lib/web3";
 import { BrandMark } from "@/components/BrandMark";
 import { saveReceipt, updateReceipt } from "@/lib/receipt-journal";
 import { formatLocal, formatUsd } from "@/lib/fx";
@@ -24,6 +30,8 @@ export interface PayPanelOrder {
   currency: string;
   countryCode: string;
   receiver: string;
+  network: ArcNetwork;
+  chainId: number;
 }
 
 interface PayPanelProps {
@@ -59,13 +67,13 @@ function humanizeError(err: unknown): string {
 
 export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPanelProps) {
   const router = useRouter();
+  const { setNetwork, setPaymentLocked } = useNetworkMode();
   const [wallet, setWallet] = useState<WalletState | null>(null);
-  const [selectedChainId, setSelectedChainId] = useState<number>(USDC_CHAINS[0].chain.id);
   const [busy, setBusy] = useState<Busy>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Set once the wallet has broadcast a USDC transfer the server hasn't
-  // confirmed yet — powers the "payment sent, still confirming" recovery UI.
+  // confirmed yet - powers the "payment sent, still confirming" recovery UI.
   const [lastConfirm, setLastConfirm] = useState<{
     orderId: string;
     txHash: string;
@@ -75,18 +83,53 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
   const [copied, setCopied] = useState(false);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
 
-  const selectedChain = useMemo(
-    () => USDC_CHAINS.find((c) => c.chain.id === selectedChainId) ?? USDC_CHAINS[0],
-    [selectedChainId],
-  );
+  // This order was locked to one Arc network at checkout. The pay page
+  // follows the order, never the other way round.
+  const selectedChain = getUsdcChainByNetwork(order.network);
+  const isTestnet = selectedChain.isTestnet;
+
+  useEffect(() => {
+    if (!hasEthereum()) return;
+    const ethereum = (window as unknown as { ethereum: EIP1193Provider & {
+      on?: (event: string, handler: (...args: unknown[]) => void) => void;
+      removeListener?: (event: string, handler: (...args: unknown[]) => void) => void;
+    } }).ethereum;
+    const onAccounts = (...args: unknown[]) => {
+      const accounts = args[0] as string[];
+      if (!accounts?.length) setWallet(null);
+      else setWallet((w) => (w ? { ...w, address: getAddress(accounts[0]) } : w));
+    };
+    const onChain = (...args: unknown[]) => {
+      const chainId = Number(args[0]);
+      setWallet((w) => (w ? { ...w, chainId } : w));
+    };
+    ethereum.on?.("accountsChanged", onAccounts);
+    ethereum.on?.("chainChanged", onChain);
+    return () => {
+      ethereum.removeListener?.("accountsChanged", onAccounts);
+      ethereum.removeListener?.("chainChanged", onChain);
+    };
+  }, []);
+
+  useEffect(() => {
+    setNetwork(order.network, { force: true });
+    setPaymentLocked(true);
+    return () => setPaymentLocked(false);
+  }, [order.network, setNetwork, setPaymentLocked]);
 
   const walletMatchesChain = wallet && wallet.chainId === selectedChain.chain.id;
   const connected = Boolean(wallet);
-  // No receiver means there is nowhere safe to send real USDC — the server
+  // No receiver means there is nowhere safe to send real USDC - the server
   // refuses these orders outright, so don't let the UI offer to pay.
+  const simulatedService =
+    !isTestnet && routeStatus(delivery, order.service, order.countryCode) === "simulated";
   const ready =
-    connected && walletMatchesChain && !busy && !lastConfirm && Boolean(order.receiver);
-  const simulatedService = routeStatus(delivery, order.service, order.countryCode) === "simulated";
+    connected &&
+    walletMatchesChain &&
+    !busy &&
+    !lastConfirm &&
+    Boolean(order.receiver) &&
+    !simulatedService;
   // Chain the broadcast tx actually happened on (user may have switched networks since).
   const confirmChain = lastConfirm ? getUsdcChain(lastConfirm.chainId) ?? selectedChain : null;
 
@@ -100,13 +143,14 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
     }
     try {
       const ethereum = (window as unknown as { ethereum: EIP1193Provider }).ethereum;
-      const accounts = (await ethereum.request({ method: "eth_requestAccounts" })) as string[];
+      const accounts = (await withTimeout(
+        ethereum.request({ method: "eth_requestAccounts" }),
+        60_000,
+        "Your wallet is taking too long to connect. Make sure it is unlocked, then try again.",
+      )) as string[];
       if (!accounts?.length) throw new Error("No accounts returned by the wallet.");
       const address = getAddress(accounts[0]);
       const chainId = Number(await ethereum.request({ method: "eth_chainId" }));
-      // If the wallet is already on a network we support, preselect it.
-      const active = USDC_CHAINS.find((c) => c.chain.id === chainId);
-      if (active) setSelectedChainId(active.chain.id);
       setWallet({ address, chainId });
     } catch (e) {
       setError(humanizeError(e));
@@ -115,42 +159,15 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
     }
   }
 
-  async function switchChain(c: UsdcChain) {
-    if (!hasEthereum()) return;
-    if (!wallet) {
-      setSelectedChainId(c.chain.id);
-      return;
-    }
+  async function switchWalletToOrderChain() {
+    if (!hasEthereum() || !wallet) return;
     setBusy("switching");
     setError(null);
     try {
       const ethereum = (window as unknown as { ethereum: EIP1193Provider }).ethereum;
-      try {
-        await ethereum.request({
-          method: "wallet_switchEthereumChain",
-          params: [{ chainId: `0x${c.chain.id.toString(16)}` }],
-        });
-      } catch (err) {
-        const e = err as { code?: number };
-        if (e?.code === 4902) {
-          await ethereum.request({
-            method: "wallet_addEthereumChain",
-            params: [
-              {
-                chainId: `0x${c.chain.id.toString(16)}`,
-                chainName: c.chain.name,
-                nativeCurrency: c.chain.nativeCurrency,
-                rpcUrls: [...(c.chain.rpcUrls.default?.http ?? [])],
-                blockExplorerUrls: c.chain.blockExplorers ? [c.chain.blockExplorers.default.url] : [],
-              },
-            ],
-          });
-        } else {
-          throw err;
-        }
-      }
-      setSelectedChainId(c.chain.id);
-      setWallet((w) => (w ? { ...w, chainId: c.chain.id } : w));
+      await ensureChain(ethereum, selectedChain.chain);
+      const chainId = Number(await ethereum.request({ method: "eth_chainId" }));
+      setWallet((w) => (w ? { ...w, chainId } : w));
     } catch (e) {
       setError(humanizeError(e));
     } finally {
@@ -168,6 +185,12 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
       const ethereum = (window as unknown as { ethereum: EIP1193Provider }).ethereum;
       const walletClient = createWalletClient({ chain: selectedChain.chain, transport: custom(ethereum) });
       const [address] = await walletClient.getAddresses();
+      const liveChainId = Number(await ethereum.request({ method: "eth_chainId" }));
+      if (liveChainId !== selectedChain.chain.id) {
+        setWallet({ address, chainId: liveChainId });
+        throw new Error(`Your wallet switched networks. Switch back to ${selectedChain.label} before paying. No payment was sent.`);
+      }
+      setWallet({ address, chainId: liveChainId });
       // Hard cap on the wallet popup so a stuck wallet (e.g. one whose Arc RPC
       // is unreachable) can never leave the UI frozen on "Sending USDC…".
       const hash = await withTimeout(
@@ -184,12 +207,14 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
       setTxHash(hash);
       setBusy("confirming");
 
-      // Mirror the payment into the local receipt journal immediately — the
+      // Mirror the payment into the local receipt journal immediately - the
       // server store is ephemeral, so the receipt & history must not depend on it.
       saveReceipt({
         id: order.id,
         createdAt: new Date().toISOString(),
-        status: "paid",
+        // Broadcast is not paid: the transfer can still fail on-chain.
+        // Only the server confirmation may move this to paid/delivered.
+        status: "pending_payment",
         service: order.service,
         countryCode: order.countryCode,
         providerId: order.providerId,
@@ -201,7 +226,9 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
         currency: order.currency,
         usdTotal: order.usdTotal,
         txHash: hash,
+        network: order.network,
         chainId: selectedChain.chain.id,
+        simulated: isTestnet,
       });
 
       // No client-side receipt wait: the browser's link to a public RPC is the
@@ -215,13 +242,13 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
         sender: address,
       });
       if (!confirm.ok) {
-        // Broadcast-but-unconfirmed → recovery panel with Check again (never pay
+        // Broadcast-but-unconfirmed -> recovery panel with Check again (never pay
         // twice). Definitive failures (tx reverted, wrong receiver…) show as a
         // plain error instead, so re-paying is safe and immediate.
         if (confirm.retryable) {
           setLastConfirm({ orderId: order.id, txHash: hash, chainId: selectedChain.chain.id, sender: address });
         } else {
-          // Definitive failure (e.g. the tx reverted on-chain) — reflect it.
+          // Definitive failure (e.g. the tx reverted on-chain) - reflect it.
           updateReceipt(order.id, { status: "failed" });
         }
         setBusy(null);
@@ -229,10 +256,17 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
         return;
       }
       updateReceipt(order.id, {
-        status: "delivered",
+        // Mirror the authoritative server status - a confirmed payment can
+        // still be processing or failed at the vendor.
+        status:
+          confirm.status === "delivered" || confirm.status === "failed" || confirm.status === "processing"
+            ? confirm.status
+            : "paid",
         token: confirm.token,
         message: confirm.message,
         simulated: confirm.simulated,
+        network: order.network,
+        chainId: selectedChain.chain.id,
       });
       setLastConfirm(null);
       router.push(`/success?orderId=${order.id}`);
@@ -251,10 +285,15 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
       const confirm = await confirmUsdcPayment(lastConfirm);
       if (!confirm.ok) throw new Error(confirm.error);
       updateReceipt(lastConfirm.orderId, {
-        status: "delivered",
+        status:
+          confirm.status === "delivered" || confirm.status === "failed" || confirm.status === "processing"
+            ? confirm.status
+            : "paid",
         token: confirm.token,
         message: confirm.message,
         simulated: confirm.simulated,
+        network: order.network,
+        chainId: selectedChain.chain.id,
       });
       setLastConfirm(null);
       router.push(`/success?orderId=${lastConfirm.orderId}`);
@@ -287,13 +326,14 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
   }
 
   async function copyReceiver() {
+    if (!order.receiver) return;
     try {
       await navigator.clipboard.writeText(order.receiver);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
     } catch {
-      /* clipboard may be unavailable */
+      setError("Copy failed. Long-press or select the address to copy it manually.");
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
   }
 
   return (
@@ -316,13 +356,26 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
               <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/60">
                 Order {order.id}
               </p>
-              <span className="border-2 border-ink-950 bg-surface px-3 py-1 text-[11px] font-bold text-ink-950">
-                Awaiting payment
+              <span className="flex flex-wrap justify-end gap-2">
+                <span
+                  className={
+                    isTestnet
+                      ? "border-2 border-ink-950 bg-sun-300 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-night"
+                      : "border-2 border-ink-950 bg-emerald-700 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white"
+                  }
+                >
+                  {selectedChain.label}
+                </span>
+                <span className="border-2 border-ink-950 bg-surface px-3 py-1 text-[11px] font-bold text-ink-950">
+                  Awaiting payment
+                </span>
               </span>
             </div>
             <p className="mt-4 font-mono text-4xl font-bold tracking-tight text-white">
               {formatUsd(order.usdTotal)}
-              <span className="ml-2 text-sm font-semibold text-white/60">USDC</span>
+              <span className="ml-2 text-sm font-semibold text-white/60">
+                {isTestnet ? "test USDC" : "USDC"}
+              </span>
             </p>
             <p className="mt-1 text-sm capitalize text-white/60">
               {order.service} · {order.provider} · {order.recipientLabel} {order.recipient}
@@ -339,9 +392,9 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
         {/* Wallet payment */}
         <div className="mt-6 border-2 border-ink-950 bg-surface p-6 sm:p-7">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-xl font-bold text-ink-900">
+            <h1 className="font-display text-xl font-bold text-ink-900">
               Pay with your wallet
-            </h2>
+            </h1>
             <span className="grid size-10 place-items-center border-2 border-ink-950 bg-brand-50 text-ink-950">
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
@@ -350,39 +403,63 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
             </span>
           </div>
 
-          {/* Network picker */}
-          <p className="mt-5 text-xs font-bold uppercase tracking-widest text-ink-400">Pay on</p>
-          <div className="mt-2.5 grid grid-cols-3 gap-2">
-            {USDC_CHAINS.map((c) => {
-              const active = selectedChainId === c.chain.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  disabled={busy === "switching"}
-                  onClick={() => void switchChain(c)}
-                  className={cn(
-                    "relative rounded-md px-2.5 py-2.5 text-center transition-all duration-200",
-                    active
-                      ? "bg-brand-50 border-2 border-ink-950 dark:bg-brand-500/15 dark:border-brand-400"
-                      : "bg-surface border-2 border-ink-950",
+          {/* Locked order network */}
+          <p className="mt-5 text-xs font-bold uppercase tracking-widest text-ink-400">
+            Pay on
+          </p>
+          <div
+            className={
+              isTestnet
+                ? "mt-2.5 border-2 border-ink-950 bg-sun-50 px-4 py-3"
+                : "mt-2.5 border-2 border-ink-950 bg-brand-50 px-4 py-3"
+            }
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2 text-sm font-extrabold text-ink-950">
+                <span
+                  aria-hidden="true"
+                  className={
+                    isTestnet
+                      ? "size-2.5 rounded-full border border-ink-950 bg-sun-500"
+                      : "size-2.5 rounded-full border border-ink-950 bg-emerald-400"
+                  }
+                />
+                {selectedChain.label}
+              </span>
+              <span className="font-mono text-xs font-bold text-ink-500">
+                Chain {selectedChain.chain.id}
+              </span>
+            </div>
+            <p className="mt-1 text-xs font-semibold leading-relaxed text-ink-600">
+              {isTestnet ? (
+                <>
+                  Arc Testnet order. Pay with test USDC. No real top-up will be delivered.{" "}
+                  {selectedChain.faucetUrl && (
+                    <a
+                      href={selectedChain.faucetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-extrabold text-brand-700 underline underline-offset-2"
+                    >
+                      Get test USDC
+                    </a>
                   )}
-                >
-                  <span className={cn("block text-sm font-extrabold", active ? "text-brand-800" : "text-ink-400")}>
-                    {c.short}
-                  </span>
-                  <span className={cn("block text-[11px] font-bold", active ? "text-brand-600" : "text-ink-500")}>
-                    Mainnet
-                  </span>
-                </button>
-              );
-            })}
+                </>
+              ) : (
+                "Real USDC. Real delivery after on-chain confirmation."
+              )}
+            </p>
           </div>
-          <p className="mt-2 text-xs text-ink-400">{selectedChain.blurb}</p>
 
           {simulatedService && (
             <p className="mt-5 border-2 border-ink-950 bg-sun-50 px-4 py-3 text-xs font-semibold leading-relaxed text-sun-800">
               {SIMULATED_DELIVERY_NOTICE}
+            </p>
+          )}
+
+          {!order.receiver && (
+            <p className="mt-5 border-2 border-ink-950 bg-sun-50 px-4 py-3 text-xs font-semibold leading-relaxed text-sun-800">
+              Payments are not configured for this order yet, so there is nowhere safe to send USDC. Please contact support - do not send payment to any other address.
             </p>
           )}
 
@@ -427,7 +504,7 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
                       disabled={busy === "connecting"}
                       className="mt-3 text-xs font-bold text-brand-700 hover:text-brand-600"
                     >
-                      I&apos;ve installed a wallet. Try again →
+                      I&apos;ve installed a wallet. Try again
                     </button>
                   </div>
                 )}
@@ -452,10 +529,20 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
                 </div>
 
                 {!walletMatchesChain && (
-                  <p className="bg-sun-50 px-4 py-2.5 text-xs font-semibold text-sun-800">
-                    Your wallet is on another network. Pick <strong>{selectedChain.label}</strong> above and
-                    we&apos;ll prompt your wallet to switch.
-                  </p>
+                  <div className="border-2 border-ink-950 bg-sun-50 px-4 py-3 text-xs font-semibold leading-relaxed text-sun-800">
+                    <p>
+                      Your wallet is on another network. This order must be paid on{" "}
+                      <strong>{selectedChain.label}</strong>.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void switchWalletToOrderChain()}
+                      disabled={busy === "switching"}
+                      className="mt-2 border-2 border-ink-950 bg-night px-4 py-2 text-xs font-extrabold text-white transition-all hover:-translate-y-0.5 disabled:cursor-wait disabled:opacity-70"
+                    >
+                      {busy === "switching" ? "Switching..." : `Switch wallet to ${selectedChain.label}`}
+                    </button>
+                  </div>
                 )}
 
                 <button
@@ -472,7 +559,11 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
                   {busy === "sending" || busy === "confirming" ? <Spinner /> : null}
                   {busy === "sending" && "Waiting for your approval…"}
                   {busy === "confirming" && "Confirming on-chain…"}
-                  {!busy && !lastConfirm && `Pay ${formatUsd(order.usdTotal)} USDC`}
+                  {!busy && !lastConfirm && simulatedService && "Not available yet"}
+                  {!busy &&
+                    !lastConfirm &&
+                    !simulatedService &&
+                    `Pay ${formatUsd(order.usdTotal)} ${isTestnet ? "test USDC" : "USDC"}`}
                   {!busy && lastConfirm && "Payment sent. Check again above"}
                 </button>
               </>
@@ -482,7 +573,7 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
           {/* Status / tx link */}
           {txHash && (
             <a
-              href={selectedChain.explorerTx(txHash)}
+              href={(confirmChain ?? selectedChain).explorerTx(txHash)}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-4 flex items-center justify-between border-2 border-ink-950 bg-brand-50 px-4 py-3 text-sm animate-fade-in"
@@ -494,13 +585,13 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
                 Transaction submitted
               </span>
               <span className="font-mono text-xs text-brand-700 hover:underline">
-                View on {selectedChain.short}
+                View on {selectedChain.label} explorer
               </span>
             </a>
           )}
 
           {error && (
-            <div className="mt-4 border-2 border-ink-950 bg-red-50 px-4 py-3 text-sm font-bold text-red-600 animate-fade-in dark:bg-red-500/15 dark:text-red-400">
+            <div role="alert" className="mt-4 border-2 border-ink-950 bg-red-50 px-4 py-3 text-sm font-bold text-red-600 animate-fade-in dark:bg-red-500/15 dark:text-red-400">
               {error}
             </div>
           )}
@@ -537,7 +628,7 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
                   rel="noopener noreferrer"
                   className="border-2 border-ink-950 bg-surface px-4 py-2 text-xs font-bold text-ink-700 shadow-sm transition-colors hover:shadow-md"
                 >
-                  View on {confirmChain?.short ?? "explorer"} ↗
+                  View on {confirmChain?.label ?? "Arc"} explorer ↗
                 </a>
               </div>
             </div>
@@ -552,7 +643,8 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
               <button
                 type="button"
                 onClick={() => void copyReceiver()}
-                className="text-xs font-bold text-brand-700 hover:text-brand-600"
+                disabled={!order.receiver}
+                className="text-xs font-bold text-brand-700 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {copied ? "Copied!" : "Copy"}
               </button>
@@ -563,7 +655,7 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
 
         {/* Alternatives */}
         <div className="mt-6 space-y-3">
-          {circleConfigured && (
+          {circleConfigured && !isTestnet && !simulatedService && Boolean(order.receiver) && (
             <button
               type="button"
               onClick={() => void payWithCircle()}
@@ -581,7 +673,9 @@ export function PayPanel({ order, circleConfigured, cancelled, delivery }: PayPa
               <rect x="4" y="10" width="16" height="11" rx="2" />
               <path d="M8 10V7a4 4 0 0 1 8 0v3" />
             </svg>
-            Payment confirmed on-chain before your top-up is delivered.
+            {isTestnet
+              ? "Testnet payment confirmed on-chain before the receipt is issued."
+              : "Payment confirmed on-chain before your top-up is delivered."}
           </p>
       </div>
     </div>

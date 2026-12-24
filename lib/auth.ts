@@ -14,6 +14,19 @@ import type { NextResponse } from "next/server";
  */
 
 const SECRET = process.env.AUTH_SECRET || "afritop-dev-auth-secret-change-me";
+
+/**
+ * Whether session signing is safe to use. In production a missing or short
+ * AUTH_SECRET means anyone who knows the public fallback string can forge
+ * a session for any wallet, so auth fails closed there. Local development
+ * keeps the fallback for convenience.
+ */
+export function authConfigured(): boolean {
+  if (process.env.NODE_ENV !== "production") return true;
+  const secret = process.env.AUTH_SECRET;
+  return Boolean(secret && secret.length >= 32);
+}
+
 if (!process.env.AUTH_SECRET && process.env.NODE_ENV === "production") {
   // A predictable fallback secret would let anyone forge a session cookie for any
   // wallet address. Never run production without AUTH_SECRET.
@@ -44,7 +57,7 @@ function fromB64url(input: string): string {
   return Buffer.from(input, "base64url").toString("utf8");
 }
 
-/* ── Signed nonce ────────────────────────────────────────────── */
+/* Signed nonce */
 
 export interface NonceInfo {
   nonce: string;
@@ -81,7 +94,7 @@ export function safeEqualMessages(a: string, b: string): boolean {
   return safeEqual(a, b);
 }
 
-/* ── Session token ───────────────────────────────────────────── */
+/* Session token */
 
 export function createSessionToken(address: string): string {
   const payload = b64url(JSON.stringify({ a: address, e: Date.now() + SESSION_TTL_SECONDS * 1000 }));
@@ -103,6 +116,8 @@ export function readSessionToken(token: string): string | null {
 
 /** Read the session cookie from a request and return the signed-in address. */
 export function getSessionAddress(request: Request): string | null {
+  // Never trust a cookie signed with the public fallback secret.
+  if (!authConfigured()) return null;
   const cookie = request.headers.get("cookie") ?? "";
   const match = cookie
     .split(";")

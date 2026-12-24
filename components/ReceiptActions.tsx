@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ReceiptEntry } from "@/lib/receipt-journal";
+import { orderNetwork } from "@/lib/chains";
 
 /**
  * Download / share actions for a delivered receipt.
@@ -9,7 +10,7 @@ import type { ReceiptEntry } from "@/lib/receipt-journal";
  * The receipt card is captured as a crisp 2× PNG (html-to-image clones the
  * live DOM node, so it renders exactly what's on screen, theme included),
  * then either downloaded directly, embedded in an A4 PDF (jspdf), or handed
- * to the native share sheet — on phones that means WhatsApp, X, email, etc.
+ * to the native share sheet - on phones that means WhatsApp, X, email, etc.
  *
  * Both libraries are heavy (~450 KB combined), so they're loaded lazily
  * inside the click handlers instead of shipping with the page.
@@ -31,7 +32,8 @@ export function ReceiptActions({
   const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
     date.getDate(),
   ).padStart(2, "0")}`;
-  const fileName = `afritop-${slug}-${day}`;
+  const isTestnet = orderNetwork(entry) === "testnet";
+  const fileName = `afritop-${isTestnet ? "testnet-" : ""}${slug}-${day}`;
 
   /** Render the receipt card into a PNG blob (theme-aware paper background). */
   async function captureBlob(): Promise<Blob> {
@@ -41,7 +43,7 @@ export function ReceiptActions({
     const { toBlob } = await import("html-to-image");
     const blob = await toBlob(node, {
       pixelRatio: 2,
-      // The glass card is translucent — give it a solid paper backdrop so the
+      // The glass card is translucent - give it a solid paper backdrop so the
       // exported image is clean, matching the user's current theme.
       backgroundColor: dark ? "#0b0b0c" : "#e6ed0a",
       cacheBust: true,
@@ -70,7 +72,7 @@ export function ReceiptActions({
     setNote(null);
     try {
       triggerDownload(await captureBlob(), `${fileName}.png`);
-      setNote("PNG saved — check your Downloads folder.");
+      setNote("PNG saved - check your Downloads folder.");
     } catch {
       setError("Couldn't generate the image. Please try again.");
     } finally {
@@ -105,7 +107,7 @@ export function ReceiptActions({
       const h = img.height * scale;
       pdf.addImage(dataUrl, "PNG", (pw - w) / 2, (ph - h) / 2, w, h);
       pdf.save(`${fileName}.pdf`);
-      setNote("PDF saved — check your Downloads folder.");
+      setNote("PDF saved - check your Downloads folder.");
     } catch {
       setError("Couldn't build the PDF. Please try again.");
     } finally {
@@ -121,7 +123,9 @@ export function ReceiptActions({
     try {
       blob = await captureBlob();
       const file = new File([blob], `${fileName}.png`, { type: "image/png" });
-      const summary = `My Afritop ${entry.service} receipt (${entry.providerShort} · ${entry.amountLocal} ${entry.currency}) — ${entry.id}`;
+      const summary = isTestnet
+        ? `My Afritop Arc Testnet receipt (${entry.service} · ${entry.providerShort} · ${entry.amountLocal} ${entry.currency}) - ${entry.id}. Test USDC only, no real top-up.`
+        : `My Afritop ${entry.service} receipt (${entry.providerShort} · ${entry.amountLocal} ${entry.currency}) - ${entry.id}`;
 
       if (typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
         await navigator.share({
@@ -136,9 +140,9 @@ export function ReceiptActions({
         await navigator.share({ title: "Afritop receipt", text: summary });
         return;
       }
-      // No share support at all — download the image so it can be shared manually.
+      // No share support at all - download the image so it can be shared manually.
       triggerDownload(blob, `${fileName}.png`);
-      setNote("Sharing isn't supported here, so I downloaded the image — share it from your gallery.");
+      setNote("Sharing isn't supported here, so I downloaded the image - share it from your gallery.");
     } catch (err) {
       // User dismissing the sheet is not an error. Any other failure (e.g. the
       // browser rejecting the call because the capture took too long) falls

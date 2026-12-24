@@ -1,10 +1,10 @@
 /**
- * Vendor layer — one small interface every vending partner implements.
+ * Vendor layer - one small interface every vending partner implements.
  *
  * Delivery always happens *after* the customer's USDC has settled on Arc
  * mainnet, so a vendor must never invent a result. If it can't confirm the
  * top-up it returns `delivered: false`, the order fails, and the payment is
- * reviewed for refund — the customer is never shown a fake success.
+ * reviewed for refund - the customer is never shown a fake success.
  */
 
 export type ServiceKind = "airtime" | "data" | "electricity";
@@ -30,6 +30,13 @@ export interface VendRequest {
 
 export interface VendResult {
   delivered: boolean;
+  /**
+   * The vendor accepted the order but has not confirmed delivery yet
+   * (Reloadly PROCESSING, VTPass pending, or delivered without a token).
+   * Such orders stay in a non-terminal "processing" state - never reported
+   * as delivered, never auto-failed - until reconciled.
+   */
+  processing?: boolean;
   /** Vendor-side reference for support / reconciliation. */
   ref?: string;
   /** Prepaid electricity token, when the vendor issues one. */

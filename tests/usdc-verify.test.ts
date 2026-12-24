@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseUnits } from "viem";
-import { ARC_SYSTEM_EMITTER, ARC_USDC } from "@/lib/chains";
-import { TRANSFER_TOPIC, selectUsdcTransferLog } from "@/lib/usdc-verify";
+import { ARC_SYSTEM_EMITTER, ARC_USDC, getUsdcChain } from "@/lib/chains";
+import { TRANSFER_TOPIC, selectUsdcTransferLog, verifyUsdcPayment } from "@/lib/usdc-verify";
+
+vi.mock("viem", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("viem")>();
+  return {
+    ...actual,
+    createPublicClient: () => ({
+      getTransactionReceipt: async () => ({ status: "reverted", logs: [] }),
+    }),
+  };
+});
 
 const FROM = "0x1111111111111111111111111111111111111111";
 const TO = "0x2222222222222222222222222222222222222222";
@@ -37,7 +47,7 @@ describe("selectUsdcTransferLog", () => {
     const picked = selectUsdcTransferLog(arcDualLogReceipt(), ARC_USDC);
     expect(picked).toBeDefined();
     expect(picked?.address).toBe(ARC_USDC);
-    // 1.000000 USDC — not 10^12 times that.
+    // 1.000000 USDC - not 10^12 times that.
     expect(BigInt(picked?.data ?? "0x0")).toBe(parseUnits("1", 6));
   });
 
@@ -65,5 +75,22 @@ describe("selectUsdcTransferLog", () => {
   it("does not confuse a different event with the same emitter", () => {
     const logs = [{ ...transferLog(ARC_USDC, parseUnits("1", 6)), topics: ["0xdeadbeef"] }];
     expect(selectUsdcTransferLog(logs, ARC_USDC)).toBeUndefined();
+  });
+});
+
+describe("verifyUsdcPayment", () => {
+  it("flags a reverted receipt as txFailed so the order can close as failed", async () => {
+    const chain = getUsdcChain(5042);
+    expect(chain).toBeDefined();
+    const result = await verifyUsdcPayment({
+      chain: chain!,
+      txHash: `0x${"ab".repeat(32)}`,
+      expectedTo: TO,
+      expectedAmountUsd: "0.80",
+      attempts: 1,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.txFailed).toBe(true);
+    expect(result.reason).toContain("failed on-chain");
   });
 });

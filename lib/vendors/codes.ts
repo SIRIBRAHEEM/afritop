@@ -1,13 +1,13 @@
 /**
- * Vendor identifiers that come from your provider accounts — operator ids,
+ * Vendor identifiers that come from your provider accounts - operator ids,
  * service ids, variation codes, bundle codes.
  *
  * These are supplied as JSON through environment variables so onboarding a new
  * operator, bundle or DISCO never needs a code change. When a mapping is
  * missing the route is treated as "no vending partner", which falls back to the
- * simulated pipeline — never a guessed id, and never a charge with no delivery.
+ * simulated pipeline - never a guessed id, and never a charge with no delivery.
  *
- * Example (Vercel → Environment Variables):
+ * Example (Vercel -> Environment Variables):
  *   RELOADLY_OPERATOR_IDS   {"NG:mtn":341,"GH:mtn-gh":102}
  *   RELOADLY_BUNDLES        {"ng-mtn-1gb":{"operatorId":341,"amount":500}}
  *   VTPASS_SERVICE_IDS      {"electricity:ikeja":"ikeja-electric"}
@@ -19,9 +19,9 @@ function jsonEnv<T extends object>(name: string, fallback: T): T {
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as T;
-    console.warn(`[vendors] ${name} must be a JSON object — ignoring.`);
+    console.warn(`[vendors] ${name} must be a JSON object - ignoring.`);
   } catch {
-    console.warn(`[vendors] ${name} is not valid JSON — ignoring.`);
+    console.warn(`[vendors] ${name} is not valid JSON - ignoring.`);
   }
   return fallback;
 }
@@ -47,7 +47,7 @@ export function vtpassServiceId(service: string, networkId: string): string | un
   return map[`${service}:${networkId}`];
 }
 
-/** How many VTPass service ids are configured — used to gate the vendor on. */
+/** How many VTPass service ids are configured - used to gate the vendor on. */
 export function vtpassServiceIdCount(): number {
   return Object.keys(jsonEnv<Record<string, string>>("VTPASS_SERVICE_IDS", {})).length;
 }

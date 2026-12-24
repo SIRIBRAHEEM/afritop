@@ -1,38 +1,40 @@
 import Link from "next/link";
 import { WALLET_INSTALLS } from "@/lib/web3";
 import { BrandMark } from "@/components/BrandMark";
+import { ArcNetworkCard } from "@/components/ArcNetworkCard";
 
 /**
  * "Supported payment networks" trust section.
  *
- * Tells users — before they ever connect a wallet — which wallets and
- * networks AfriTop supports: 4 EVM wallets (EIP-6963 discovery), USDC on
- * Arc (Circle's stablecoin L1), plus the trust signals (self-custody, no
- * card, on-chain receipts).
+ * Tells users - before they ever connect a wallet - which wallets and
+ * networks Afritop supports: 4 EVM wallets (EIP-6963 discovery), USDC on
+ * Arc Mainnet for real delivery, Arc Testnet, plus the
+ * trust signals (self-custody, no card, on-chain receipts).
  */
-const WALLET_LINKS: { name: string; url: string; color: string; short: string }[] =
+const WALLET_LINKS: { name: string; url: string; color: string; short: string; iconUrl: string }[] =
   WALLET_INSTALLS.map((w) => ({
     name: w.name,
     url: w.url,
     color: w.color,
     short: w.name.replace(" Wallet", ""),
+    iconUrl: w.iconUrl,
   }));
 
 const TRUST_POINTS: {
   title: string;
   text: string;
-  color: string; // vibrant accent tile — theme-independent, like ServiceIcon
+  color: string; // vibrant accent tile - theme-independent, like ServiceIcon
   icon: "lock" | "card" | "check";
 }[] = [
   {
     title: "Self-custody",
-    text: "USDC never leaves your wallet until you approve the exact amount. We never hold your funds.",
+    text: "USDC only leaves your wallet when you approve the exact amount. It lands in the Afritop receiver wallet, then delivery is sent or the order is marked for refund review.",
     color: "#10b981",
     icon: "lock",
   },
   {
     title: "No card needed",
-    text: "Pay with stable USDC from any EVM wallet. No bank card, no KYC, no hidden exchange margins.",
+    text: "Pay with stable USDC from any EVM wallet. No bank card, no KYC. Exchange spread and fee are shown before you pay.",
     color: "#f97316",
     icon: "card",
   },
@@ -66,13 +68,13 @@ export function PaymentNetworks() {
             </h2>
           </div>
           <p className="max-w-xs text-sm text-ink-500">
-            Connect any of these wallets. We detect what&apos;s installed and
-            settle in USDC on Arc.
+            Connect any of these wallets. Use Arc Mainnet for a real top-up,
+            or Arc Testnet to try it with test USDC first.
           </p>
         </div>
 
         <div className="mt-12 grid gap-6 lg:grid-cols-[1.1fr_1fr]">
-          {/* ── Wallets ── */}
+          {/* Wallets */}
           <div className="glass p-7 sm:p-8">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-xl font-bold text-ink-950">
@@ -97,17 +99,7 @@ export function PaymentNetworks() {
                   className="group flex items-center gap-3 border-2 border-ink-950 bg-paper px-3.5 py-3 transition-all duration-200 hover:-translate-y-1 hover:bg-brand-50"
                 >
                   <BrandMark
-                    logo={
-                      w.name === "MetaMask"
-                        ? "https://upload.wikimedia.org/wikipedia/commons/3/36/MetaMask_Fox.svg"
-                        : `https://www.google.com/s2/favicons?domain=${w.name
-                            .toLowerCase()
-                            .includes("coinbase")
-                            ? "coinbase.com"
-                            : w.name.toLowerCase().includes("trust")
-                              ? "trustwallet.com"
-                              : "rabby.io"}&sz=128`
-                    }
+                    logo={w.iconUrl}
                     name={w.name}
                     short={w.short}
                     color={w.color}
@@ -127,60 +119,9 @@ export function PaymentNetworks() {
             </div>
           </div>
 
-          {/* ── Network + trust points ── */}
+          {/* Network + trust points */}
           <div className="flex flex-col gap-6">
-            {/* Network card */}
-            <div className="relative overflow-hidden border-2 border-ink-950 bg-night p-7 text-white">
-              <span
-                className="liquid-blob"
-                style={{ background: "radial-gradient(circle, rgba(230,237,10,0.85), rgba(230,237,10,0.08))", width: 280, height: 280, right: -80, top: -80, opacity: 0.5 }}
-                aria-hidden="true"
-              />
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-xl font-bold text-white">
-                  Arc by Circle
-                </h3>
-                <span className="border-2 border-ink-950 bg-surface px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-ink-950">
-                  Mainnet
-                </span>
-              </div>
-              <p className="mt-2 text-sm leading-relaxed text-white/70">
-                A stablecoin-native L1 built by Circle with sub-second finality.
-                Gas is paid in USDC.
-              </p>
-              <div className="mt-5 flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 border-2 border-ink-950 bg-surface px-3 py-1.5 font-mono text-xs font-bold text-ink-950">
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="size-3.5"
-                    fill="currentColor"
-                    aria-hidden="true"
-                  >
-                    <circle cx="12" cy="12" r="10" />
-                    <path
-                      d="M12 5.5a6.5 6.5 0 0 0 0 13c.8 0 1.5-.14 2.2-.4L12 12l2.2-6.1a6.6 6.6 0 0 0-2.2-.4Z"
-                      fill="currentColor"
-                    />
-                  </svg>
-                  USDC
-                </span>
-                <span className="inline-flex items-center gap-1.5 border-2 border-ink-950 bg-surface px-3 py-1.5 font-mono text-xs font-bold text-ink-950">
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="size-3.5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-                  </svg>
-                  Sub-second finality
-                </span>
-              </div>
-            </div>
+            <ArcNetworkCard />
 
             {/* Trust points */}
             <div className="grid gap-3 sm:grid-cols-3">
@@ -190,7 +131,7 @@ export function PaymentNetworks() {
                   className="group glass p-4 transition-all duration-200 hover:-translate-y-0.5"
                 >
                   <span
-                    className="grid size-9 place-items-center border-2 border-ink-950 text-white transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-110"
+                    className="grid size-9 place-items-center border-2 border-ink-950 text-night transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-110"
                     style={{ backgroundColor: t.color }}
                   >
                     {t.icon === "lock" ? (

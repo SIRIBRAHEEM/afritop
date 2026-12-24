@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { getOrder } from "@/lib/store";
-import { paymentsEnabled } from "@/lib/chains";
+import { durableStoreRequired, getOrder } from "@/lib/store";
+import { getUsdcChainByNetwork, orderNetwork, paymentsEnabled } from "@/lib/chains";
 import { buildDeliveryReport } from "@/lib/delivery";
 import { isCircleConfigured } from "@/lib/circle";
 import { PayPanel } from "@/components/PayPanel";
@@ -44,14 +44,15 @@ export default async function PayPage({
     );
   }
 
-  if (order.status === "delivered" || order.status === "paid") {
+  if (order.status === "delivered" || order.status === "paid" || order.status === "processing") {
     redirect(`/success?orderId=${orderId}`);
   }
 
   // Fail closed. With no valid receiver configured there is nowhere safe to
   // send USDC, so we never ask anyone to approve a transfer. The server would
   // refuse the order anyway (`/api/checkout`, `/api/confirm-usdc`).
-  if (!paymentsEnabled()) {
+  const network = orderNetwork(order);
+  if (!paymentsEnabled(network) || durableStoreRequired()) {
     return (
       <div className="grid flex-1 place-items-center bg-paper px-4 py-24">
         <div className="max-w-md border-2 border-ink-950 bg-surface p-8 text-center">
@@ -65,7 +66,8 @@ export default async function PayPage({
             Payments are temporarily unavailable
           </h1>
           <p className="mt-2 text-sm text-ink-500">
-            We can&apos;t take USDC on Arc at the moment, so this order can&apos;t be paid.
+            We can&apos;t take USDC on Arc {network === "testnet" ? "Testnet" : "Mainnet"} at
+            the moment, so this order can&apos;t be paid.
             Nothing has been charged. Please try again later.
           </p>
           <a
@@ -94,8 +96,10 @@ export default async function PayPage({
         currency: order.currency,
         countryCode: order.countryCode,
         receiver: order.receiver ?? "",
+        network,
+        chainId: getUsdcChainByNetwork(network).chain.id,
       }}
-      circleConfigured={isCircleConfigured()}
+      circleConfigured={network === "mainnet" && isCircleConfigured()}
       cancelled={cancelled === "1"}
       delivery={buildDeliveryReport()}
     />

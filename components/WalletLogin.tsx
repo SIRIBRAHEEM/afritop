@@ -22,12 +22,12 @@ import { humanizeWalletError } from "@/lib/web3";
 import { cn } from "@/lib/utils";
 
 function shortAddress(address: string): string {
-  return `${address.slice(0, 6)}…${address.slice(-4)}`;
+  return `${address.slice(0, 4)}…${address.slice(-3)}`;
 }
 
 export function WalletLogin({ className }: { className?: string }) {
   const session = useSyncExternalStore(subscribeSession, getSessionSnapshot, () => LOADING_SESSION);
-  // EIP-6963 wallet discovery is external state — subscribe via the store hook.
+  // EIP-6963 wallet discovery is external state - subscribe via the store hook.
   const wallets = useSyncExternalStore(onWalletsChange, getDetectedWallets, () => NO_WALLETS);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,6 +36,18 @@ export function WalletLogin({ className }: { className?: string }) {
   useEffect(() => {
     ensureSessionLoaded();
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        setError(null);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
 
   const signIn = async (wallet?: DetectedWallet) => {
     setBusy(true);
@@ -69,7 +81,9 @@ export function WalletLogin({ className }: { className?: string }) {
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="flex items-center gap-2 border-2 border-ink-950 bg-brand-50 px-2.5 py-2 text-sm font-medium text-brand-700 transition-all hover:-translate-y-0.5 hover:bg-brand-100 sm:px-3.5"
+          aria-haspopup="menu"
+          aria-controls="wallet-menu"
+          className="flex h-9 items-center gap-1.5 whitespace-nowrap border-2 border-ink-950 bg-brand-50 px-2.5 text-xs font-semibold text-brand-700 transition-all hover:-translate-y-0.5 hover:bg-brand-100"
         >
           <span className="relative flex size-2">
             <span className="animate-ping-slow absolute inline-flex size-2 rounded-full bg-brand-500" />
@@ -88,8 +102,8 @@ export function WalletLogin({ className }: { className?: string }) {
         {open && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
-            <div className="absolute right-0 z-50 mt-2 w-56 overflow-hidden border-2 border-ink-950 bg-surface p-2 shadow-hard">
-              <p className="px-3 py-2 font-mono text-xs text-ink-400">{session.address}</p>
+            <div id="wallet-menu" role="menu" className="absolute right-0 z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] border-2 border-ink-950 bg-surface p-2 shadow-hard">
+              <p className="break-all px-3 py-2 font-mono text-xs text-ink-400">{session.address}</p>
               <Link
                 href="/transactions"
                 onClick={() => setOpen(false)}
@@ -122,8 +136,11 @@ export function WalletLogin({ className }: { className?: string }) {
       <button
         type="button"
         onClick={() => (pickable ? setOpen((v) => !v) : void signIn())}
+        aria-expanded={pickable ? open : undefined}
+        aria-haspopup={pickable ? "menu" : undefined}
+        aria-controls={pickable ? "wallet-picker" : undefined}
         disabled={busy || session.status === "loading"}
-        className="btn-cta flex items-center gap-2 border-2 border-ink-950 bg-night px-3 py-2 text-sm font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-ink-800 disabled:cursor-wait disabled:opacity-60 sm:px-4"
+        className="btn-cta flex h-9 items-center gap-1.5 whitespace-nowrap border-2 border-ink-950 bg-night px-3 text-[13px] font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-ink-800 disabled:cursor-wait disabled:opacity-60"
       >
         {busy ? (
           <svg viewBox="0 0 24 24" className="size-4 animate-spin" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
@@ -148,7 +165,7 @@ export function WalletLogin({ className }: { className?: string }) {
             }}
             aria-hidden="true"
           />
-          <div className="absolute right-0 z-50 mt-2 w-60 overflow-hidden border-2 border-ink-950 bg-surface p-2 shadow-hard">
+          <div id="wallet-picker" role="menu" className="absolute right-0 z-50 mt-2 w-60 max-w-[calc(100vw-2rem)] border-2 border-ink-950 bg-surface p-2 shadow-hard">
             {pickable && (
               <>
                 <p className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-ink-500">

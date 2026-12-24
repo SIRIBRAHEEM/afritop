@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 /**
- * Afritop logo mark — the "flash bolt": a night-black rounded square with an
+ * Afritop logo mark - the "flash bolt": a night-black rounded square with an
  * electric-lime bolt that emits a soft glow and, on a slow cycle, a brief
  * flash ring that expands and fades (inspired by the flash-animation icon).
  *
@@ -41,7 +41,7 @@ export function LogoMark({
         stroke={light ? "rgba(255,255,255,0.22)" : "rgba(11,11,12,0.85)"}
         strokeWidth="2"
       />
-      {/* Flash ring — expands + fades on each flash cycle */}
+      {/* Flash ring - expands + fades on each flash cycle */}
       <circle
         className="afritop-mark-ring"
         cx="24"
@@ -53,7 +53,7 @@ export function LogoMark({
       />
       {/* Bolt */}
       <path className="afritop-mark-bolt" d="M26 4 6 28h18l-2 16 20-24h-18l2-16z" fill="#e6ed0a" />
-      {/* Flash overlay — brightens the bolt at the flash moment */}
+      {/* Flash overlay - brightens the bolt at the flash moment */}
       <path
         className="afritop-mark-bolt-flash"
         d="M26 4 6 28h18l-2 16 20-24h-18l2-16z"

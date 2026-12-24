@@ -2,7 +2,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Magic UI-style Marquee — infinite scrolling row via pure CSS animation.
+ * Magic UI-style Marquee - infinite scrolling row via pure CSS animation.
  * Pauses on hover, fades at the edges, safe with prefers-reduced-motion.
  */
 export function Marquee({

@@ -1,7 +1,7 @@
 import { QUOTE_CURRENCIES } from "@/lib/fx";
 
 /**
- * Live USD → local-currency rates.
+ * Live USD -> local-currency rates.
  *
  * One source of truth for both the marketing rate ticker and the checkout, so
  * the number a customer sees is the number they're charged. Free
@@ -22,7 +22,7 @@ export interface FxRates {
   fetchedAt: number;
 }
 
-/** ExchangeRate-API — free, supports NGN/GHS/KES/ZAR, no key required. */
+/** ExchangeRate-API - free, supports NGN/GHS/KES/ZAR, no key required. */
 const FX_API_URL = "https://open.er-api.com/v6/latest/USD";
 
 /** Serve a fresh-enough rate without re-fetching on every request. */
@@ -33,9 +33,15 @@ const MAX_STALE_MS = 30 * 60 * 1000;
 let cache: FxRates | null = null;
 let inFlight: Promise<FxRates | null> | null = null;
 
+/** Reject a fresh rate that jumps implausibly far from the last good one. */
+const MAX_RATE_JUMP_RATIO = 0.25;
+
 async function fetchLive(): Promise<FxRates | null> {
   try {
-    const res = await fetch(FX_API_URL, { cache: "no-store" });
+    const res = await fetch(FX_API_URL, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
     if (!res.ok) {
       console.warn("[fx-rates] exchange-rate API returned", res.status);
       return null;
@@ -50,10 +56,25 @@ async function fetchLive(): Promise<FxRates | null> {
       }
     }
     // A partial response is not something we can price a basket of countries
-    // against honestly — treat it as a failure.
+    // against honestly - treat it as a failure.
     if (Object.keys(rates).length !== QUOTE_CURRENCIES.length) {
       console.warn("[fx-rates] incomplete rate set", Object.keys(rates));
       return null;
+    }
+
+    // Sanity band: a single unauthenticated upstream glitch (decimal slip,
+    // stale edge cache) must not reprice every order. A jump beyond the
+    // band is treated as a failed fetch, so the last good cache is served
+    // inside MAX_STALE_MS and quoting fails closed after that.
+    if (cache) {
+      for (const code of QUOTE_CURRENCIES) {
+        const prev = cache.rates[code];
+        const next = rates[code];
+        if (prev > 0 && Math.abs(next - prev) / prev > MAX_RATE_JUMP_RATIO) {
+          console.warn("[fx-rates] implausible rate jump for", code, prev, "->", next);
+          return null;
+        }
+      }
     }
 
     return { rates, source: "live", date: data.date, fetchedAt: Date.now() };
@@ -90,7 +111,7 @@ export async function getFxRates(): Promise<FxRates | null> {
   return null;
 }
 
-/** The rates the public ticker displays — identical to the ones we charge at. */
+/** The rates the public ticker displays - identical to the ones we charge at. */
 export async function getPublicRates(): Promise<{
   rates: Record<string, number>;
   source: FxRates["source"];

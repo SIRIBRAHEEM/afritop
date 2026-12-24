@@ -1,5 +1,5 @@
 /**
- * Circle — USDC Checkout client.
+ * Circle - USDC Checkout client.
  *
  * Sandbox:   https://api-sandbox.circle.com/v1
  * Production: https://api.circle.com/v1

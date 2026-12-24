@@ -2,7 +2,7 @@ import type { OrderStatus } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 /**
- * Cypherpunk status chip — beige tile, bold 2px black border, square dot in
+ * Cypherpunk status chip - beige tile, bold 2px black border, square dot in
  * a semantic color. All chips share one hard, technical look.
  */
 const MAP: Record<OrderStatus, { label: string; dot: string }> = {
@@ -13,6 +13,10 @@ const MAP: Record<OrderStatus, { label: string; dot: string }> = {
   paid: {
     label: "Paid",
     dot: "bg-blue-500",
+  },
+  processing: {
+    label: "Processing",
+    dot: "bg-amber-500",
   },
   delivered: {
     label: "Delivered",
@@ -28,8 +32,20 @@ const MAP: Record<OrderStatus, { label: string; dot: string }> = {
   },
 };
 
-export function StatusChip({ status }: { status: OrderStatus }) {
-  const s = MAP[status];
+export function StatusChip({
+  status,
+  simulated,
+  testnet,
+}: {
+  status: OrderStatus;
+  simulated?: boolean;
+  testnet?: boolean;
+}) {
+  const base = MAP[status];
+  const s =
+    status === "delivered" && simulated && !testnet
+      ? { label: "Not delivered", dot: "bg-amber-500" }
+      : base;
   return (
     <span
       className={cn(

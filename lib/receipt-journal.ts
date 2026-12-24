@@ -1,10 +1,11 @@
 import type { Order } from "@/lib/store";
+import { orderNetwork, type ArcNetwork } from "@/lib/chains";
 
 /**
  * Client-side receipt journal.
  *
  * The server persists orders to a local JSON file (or /tmp on serverless
- * platforms like Vercel / Netlify), which is ephemeral — a fresh instance or
+ * platforms like Vercel / Netlify), which is ephemeral - a fresh instance or
  * cold start can lose it, leaving the success page on "Order not found" and the
  * transaction history empty. We therefore mirror every payment into
  * localStorage the moment it's broadcast, so receipts and history always
@@ -17,7 +18,7 @@ import type { Order } from "@/lib/store";
 export interface ReceiptEntry {
   id: string;
   createdAt: string;
-  status: "pending_payment" | "paid" | "delivered" | "failed" | "cancelled";
+  status: "pending_payment" | "paid" | "processing" | "delivered" | "failed" | "cancelled";
   service: string;
   countryCode: string;
   providerId: string;
@@ -29,7 +30,9 @@ export interface ReceiptEntry {
   currency: string;
   usdTotal: number;
   bundle?: { size: string; validity: string };
+  bundleId?: string;
   txHash?: string;
+  network?: ArcNetwork;
   chainId?: number;
   token?: string;
   /** Delivery came from our simulated pipeline, not a real vendor. */
@@ -63,7 +66,7 @@ function write(entries: ReceiptEntry[]): void {
   try {
     window.localStorage.setItem(KEY, JSON.stringify(entries.slice(0, MAX)));
   } catch {
-    // storage unavailable (private mode / quota) — the receipt is best-effort
+    // storage unavailable (private mode / quota) - the receipt is best-effort
   }
   emit();
 }
@@ -91,14 +94,14 @@ export function subscribeReceipts(cb: () => void): () => void {
   };
 }
 
-/** Save (or replace) a receipt — newest first, capped. */
+/** Save (or replace) a receipt - newest first, capped. */
 export function saveReceipt(entry: ReceiptEntry): void {
   const entries = read().filter((e) => e.id !== entry.id);
   entries.unshift(entry);
   write(entries);
 }
 
-/** Merge a partial update into an existing receipt (e.g. paid → delivered). */
+/** Merge a partial update into an existing receipt (e.g. paid -> delivered). */
 export function updateReceipt(id: string, patch: Partial<ReceiptEntry>): void {
   const entries = read();
   const idx = entries.findIndex((e) => e.id === id);
@@ -124,7 +127,9 @@ export function orderToEntry(order: Order): ReceiptEntry {
     currency: order.currency,
     usdTotal: order.usdTotal,
     bundle: order.bundle,
+    bundleId: order.bundleId,
     txHash: order.txHash,
+    network: orderNetwork(order),
     chainId: order.chainId,
     token: order.token,
     simulated: order.simulated,

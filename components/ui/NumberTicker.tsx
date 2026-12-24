@@ -4,8 +4,13 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Magic UI-style NumberTicker — animates from 0 to `value` when it scrolls
+ * Magic UI-style NumberTicker - animates from 0 to `value` when it scrolls
  * into view. Pure rAF, no dependencies, respects prefers-reduced-motion.
+ *
+ * The initial render shows the final value, so server-rendered HTML,
+ * crawlers, no-JS visitors and screen readers see the real number instead
+ * of 0. The count-up only runs as a client-side enhancement once the
+ * element scrolls into view.
  */
 export function NumberTicker({
   value,
@@ -23,7 +28,7 @@ export function NumberTicker({
   className?: string;
 }) {
   const ref = React.useRef<HTMLSpanElement | null>(null);
-  const [display, setDisplay] = React.useState(0);
+  const [display, setDisplay] = React.useState(value);
   const started = React.useRef(false);
 
   React.useEffect(() => {
@@ -52,6 +57,7 @@ export function NumberTicker({
           if (reduced) {
             setDisplay(value);
           } else {
+            setDisplay(0);
             raf = requestAnimationFrame(tick);
           }
           io.disconnect();
@@ -71,11 +77,23 @@ export function NumberTicker({
     maximumFractionDigits: decimals,
   });
 
+  const finalFormatted = value.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+
   return (
-    <span ref={ref} className={cn("tabular-nums", className)}>
-      {prefix}
-      {formatted}
-      {suffix}
+    <span
+      ref={ref}
+      className={cn("tabular-nums", className)}
+      role="img"
+      aria-label={`${prefix}${finalFormatted}${suffix}`}
+    >
+      <span aria-hidden="true">
+        {prefix}
+        {formatted}
+        {suffix}
+      </span>
     </span>
   );
 }

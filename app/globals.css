@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Class-based dark mode — toggled by adding `dark` to <html>. */
+/* Class-based dark mode - toggled by adding `dark` to <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -10,17 +10,17 @@
   --font-display: var(--font-grotesk), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: var(--font-space), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  /* Display type scale — geometric headline sizes, fluid across breakpoints,
+  /* Display type scale - geometric headline sizes, fluid across breakpoints,
    * calm line-heights. Tight negative tracking comes from the .font-display
    * rule. Use as text-hero / text-h2 on headline elements. */
   /* Mobile-first mins: H1 ≈ 34px / H2 ≈ 26px on phones (44px+ wraps badly on
-   * a 360–390px viewport), scaling up fluidly to the desktop sizes. */
+   * a 360-390px viewport), scaling up fluidly to the desktop sizes. */
   --text-hero: clamp(2.125rem, 6.5vw, 4.25rem);
   --text-hero--line-height: 1.06;
   --text-h2: clamp(1.625rem, 4.8vw, 2.75rem);
   --text-h2--line-height: 1.12;
 
-  /* Flat design system — every shadow token is neutralized. Depth comes
+  /* Flat design system - every shadow token is neutralized. Depth comes
    * from crisp 2px near-black borders, never drop shadows. */
   --shadow-xs: none;
   --shadow-sm: none;
@@ -29,7 +29,7 @@
   --shadow-xl: none;
   --shadow-2xl: none;
 
-  /* Sharp, minimal corner radius — 6px max on cards and controls. */
+  /* Sharp, minimal corner radius - 6px max on cards and controls. */
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
   --radius-lg: 0.375rem;
@@ -38,7 +38,7 @@
   --radius-3xl: 0.375rem;
   --radius-4xl: 0.375rem;
 
-  /* ── Afrifleet palette (light) ──────────────────────────────
+  /* Afrifleet palette (light)
    * Bright yellow #E6ED0A canvas, near-black ink, beige raised
    * surfaces, charcoal #0B0B0C night panels. The signature yellow
    * is afrifleet's exact #E6ED0A. Dark mode (the default, dark-first)
@@ -47,16 +47,16 @@
    * offset shadows, no soft gradients, no pill shapes.
    */
 
-  /* Afrifleet yellow — the page canvas every section sits on. */
+  /* Afrifleet yellow - the page canvas every section sits on. */
   --color-paper: #e6ed0a;
 
-  /* Beige — cards, inputs, buttons and secondary controls. */
+  /* Beige - cards, inputs, buttons and secondary controls. */
   --color-surface: #ece4d3;
 
-  /* Near-black — always-dark surfaces (footer, pay header, CTA block). */
+  /* Near-black - always-dark surfaces (footer, pay header, CTA block). */
   --color-night: #0b0b0c;
 
-  /* Brand — near-black ink (primary CTAs, emphasis). */
+  /* Brand - near-black ink (primary CTAs, emphasis). */
   --color-brand-50: #f4efe2;
   --color-brand-100: #e8e0c8;
   --color-brand-200: #d8cbab;
@@ -69,7 +69,7 @@
   --color-brand-900: #0a0a0a;
   --color-brand-950: #000000;
 
-  /* Sun — yellow accent on dark surfaces + black for legacy button bgs. */
+  /* Sun - yellow accent on dark surfaces + black for legacy button bgs. */
   --color-sun-50: #f4efe2;
   --color-sun-100: #e9e1ca;
   --color-sun-200: #d9ccae;
@@ -81,10 +81,10 @@
   --color-sun-800: #2b2617;
   --color-sun-900: #0a0a0a;
 
-  /* Ink — near-black neutrals (reading text). */
+  /* Ink - near-black neutrals (reading text). */
   --color-ink-50: #f4efe2;
   --color-ink-100: #e7dfc9;
-  --color-ink-200: #0a0a0a;
+  --color-ink-200: #d9d0b8;
   --color-ink-300: #56503f;
   --color-ink-400: #4a4438;
   --color-ink-500: #2e2a22;
@@ -127,12 +127,12 @@
   from { transform: translateX(0); }
   to { transform: translateX(-50%); }
 }
-/* Gentle idle bob for service icons — subtle lift, never distracting. */
+/* Gentle idle bob for service icons - subtle lift, never distracting. */
 @keyframes icon-bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-4px); }
 }
-/* Flag wave on hover — a short, playful ripple. */
+/* Flag wave on hover - a short, playful ripple. */
 @keyframes flag-wave {
   0%, 100% { transform: rotate(0deg) skewY(0deg); }
   25% { transform: rotate(-2deg) skewY(-1.5deg); }
@@ -140,7 +140,7 @@
   75% { transform: rotate(-1deg) skewY(-0.5deg); }
 }
 
-/* Legacy shimmer class kept as a no-op — the design system is flat,
+/* Legacy shimmer class kept as a no-op - the design system is flat,
  * so primary CTAs no longer sweep a gradient across themselves. */
 .btn-shimmer::after {
   display: none;
@@ -152,7 +152,7 @@
   }
 }
 
-/* ── Colorful service icon micro-animations ────────────────────
+/* Colorful service icon micro-animations
  * The flat colorful icons (ServiceIcon) stay alive with subtle
  * motion: pulsing signal waves, an orbiting satellite dot and a
  * breathing bolt glow. All disabled under prefers-reduced-motion.
@@ -190,9 +190,9 @@
   }
 }
 
-/* ── Animated flash-bolt logo mark ────────────────────────────
+/* Animated flash-bolt logo mark
  * The bolt rests with a soft lime glow; on a slow 6s cycle a flash ring
- * expands and fades and the bolt brightens for a moment — a calm,
+ * expands and fades and the bolt brightens for a moment - a calm,
  * premium "charge" pulse rather than a strobing effect.
  */
 .afritop-mark-bolt {
@@ -245,7 +245,7 @@
   }
 }
 
-/* ── Dark theme (default — dark-first like afrifleet) ──────────
+/* Dark theme (default - dark-first like afrifleet)
  * Charcoal #0B0B0C canvas, slate #262932 surfaces, white ink, and
  * afrifleet's yellow #E6ED0A accents. This is the main look of the
  * site; light mode is the bright-yellow alternative via the toggle.
@@ -302,7 +302,7 @@
 
   /* Primary CTAs: solid-black buttons would vanish into the charcoal canvas,
    * so in dark mode they flip to the yellow accent with black ink + a black
-   * outline — the inversion of the light-mode black button.
+   * outline - the inversion of the light-mode black button.
    * Light mode is untouched (btn-cta is a no-op without .dark). */
   .btn-cta {
     background-color: var(--color-brand-400);
@@ -310,30 +310,41 @@
     color: #0b0b0c;
   }
   .btn-cta:hover {
-    /* Fixed darker yellow — color-mix() with a var gets statically resolved by
+    /* Fixed darker yellow - color-mix() with a var gets statically resolved by
      * LightningCSS at build time, which would bake in the light-theme value. */
     background-color: #cbd20a;
   }
 }
 
-/* ── Keyboard focus ────────────────────────────────────────────
- * Crisp 2px ink outline so tabbing through controls is always visible,
- * on every surface, in both themes. */
+/* Keyboard focus: a dark outline plus a light halo stays visible on
+ * yellow, dark and light surfaces alike. */
 :focus-visible {
-  outline: 2px solid var(--color-ink-950);
+  outline: 2px solid #0b0b0c;
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.85);
 }
 
-/* ── Base corner rules ─────────────────────────────────────────
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Base corner rules
  * Sharp, minimal corner radius (6px max) on every layout container,
- * card, button, input and panel — the flat "printed" pixel-edged look.
+ * card, button, input and panel - the flat "printed" pixel-edged look.
  * Pills (rounded-full) are reserved for tabs and tiny indicator dots.
  */
 @layer base {
   * {
-    border-radius: 0.375rem; /* 6px — sharp but not harsh */
+    border-radius: 0.375rem; /* 6px - sharp but not harsh */
   }
-  /* Tailwind v4 preflight resets buttons/inputs to 0 — override those too
+  /* Tailwind v4 preflight resets buttons/inputs to 0 - override those too
    * so interactive controls share the same corner radius as cards. */
   button,
   input,
@@ -348,7 +359,7 @@
   .rounded-full {
     border-radius: 9999px;
   }
-  /* Headline font — geometric display face, tight negative tracking and
+  /* Headline font - geometric display face, tight negative tracking and
    * balanced wrapping so multi-line headings never leave a ragged word. */
   .font-display {
     letter-spacing: -0.02em;
@@ -368,7 +379,7 @@ body {
   color: #e6ed0a;
 }
 
-/* Legacy hard-shadow utilities kept as no-ops — the flat design system
+/* Legacy hard-shadow utilities kept as no-ops - the flat design system
  * relies on crisp 2px borders for depth, never drop shadows. */
 @utility shadow-hard-sm {
   box-shadow: none;
@@ -411,7 +422,7 @@ body {
 }
 *::-webkit-scrollbar-thumb:hover { background: var(--color-ink-700); }
 
-/* ══ Glass liquid style ════════════════════════════════════════
+/* Glass liquid style
  * Frosted-glass surfaces floating over drifting liquid blobs. The flat
  * 2px-border system stays for chips/buttons; cards and panels become
  * translucent, blurred glass with a glossy top sheen and soft depth.
@@ -448,7 +459,7 @@ body {
 .dark .glass-strong {
   background: color-mix(in srgb, var(--color-surface) 70%, rgba(255, 255, 255, 0.06));
 }
-/* Glossy top sheen — the wet-glass highlight. */
+/* Glossy top sheen - the wet-glass highlight. */
 .glass::before,
 .glass-strong::before {
   content: "";
@@ -485,7 +496,7 @@ body {
   border-bottom: 1px solid color-mix(in srgb, var(--color-ink-950) 20%, transparent);
 }
 
-/* Liquid blobs — soft colored orbs drifting behind glass panels. */
+/* Liquid blobs - soft colored orbs drifting behind glass panels. */
 .liquid-blob {
   position: absolute;
   border-radius: 9999px;
@@ -508,7 +519,7 @@ body {
   }
 }
 
-/* ══ Payment-success celebration ═══════════════════════════════
+/* Payment-success celebration
  * Balloons rising across the viewport + confetti drifting down,
  * rendered when a receipt shows "Delivered". Pure CSS keyframes;
  * disabled under prefers-reduced-motion.
@@ -532,7 +543,7 @@ body {
   animation: confetti-fall linear infinite;
   will-change: transform;
 }
-/* Balloon strings — dark on light canvases, light on dark canvases. */
+/* Balloon strings - dark on light canvases, light on dark canvases. */
 .balloon-string {
   stroke: rgba(11, 11, 12, 0.55);
 }

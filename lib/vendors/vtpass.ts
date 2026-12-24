@@ -1,5 +1,5 @@
 /**
- * VTPass — prepaid electricity vending for Nigeria.
+ * VTPass - prepaid electricity vending for Nigeria.
  *
  * One integration reaches every Nigerian DISCO (Ikeja, Eko, Abuja, PH, Ibadan,
  * Enugu, Kano, Jos, Kaduna, Benin, Aba, Yola…) and returns the meter token
@@ -10,16 +10,16 @@
  *   Docs         https://vtpass.com/documentation
  *
  * Auth: POST requests carry `api-key` + `secret-key` headers. VTPass debits
- * *your* prefunded VTPass wallet, not the customer — keep it topped up or
+ * *your* prefunded VTPass wallet, not the customer - keep it topped up or
  * vending fails even when the customer has already paid.
  *
  * Required configuration (see `.env.example`):
- *   VTPASS_API_KEY, VTPASS_SECRET_KEY   — issued in the VTPass dashboard
- *   VTPASS_ENV=live                     — anything else uses the sandbox
- *   VTPASS_FALLBACK_PHONE               — contact phone VTPass requires on a
+ *   VTPASS_API_KEY, VTPASS_SECRET_KEY   - issued in the VTPass dashboard
+ *   VTPASS_ENV=live                     - anything else uses the sandbox
+ *   VTPASS_FALLBACK_PHONE               - contact phone VTPass requires on a
  *                                         vend (we don't collect one for
  *                                         meters). A token SMS is sent here.
- *   VTPASS_SERVICE_IDS                  — {"electricity:ikeja":"ikeja-electric", …}
+ *   VTPASS_SERVICE_IDS                  - {"electricity:ikeja":"ikeja-electric", …}
  */
 
 import type { ServiceKind, VendRequest, VendResult, Vendor } from "./types";
@@ -33,12 +33,18 @@ export function vtpassBaseUrl(): string {
 }
 
 export function isVtpassConfigured(): boolean {
-  return Boolean(
-    process.env.VTPASS_API_KEY &&
-      process.env.VTPASS_SECRET_KEY &&
-      process.env.VTPASS_FALLBACK_PHONE &&
-      vtpassServiceIdCount() > 0,
-  );
+  if (
+    !process.env.VTPASS_API_KEY ||
+    !process.env.VTPASS_SECRET_KEY ||
+    !process.env.VTPASS_FALLBACK_PHONE ||
+    vtpassServiceIdCount() === 0
+  ) {
+    return false;
+  }
+  // Fail closed in production: the sandbox issues fake tokens, so sandbox
+  // credentials must never count as live for real USDC orders.
+  if (process.env.NODE_ENV === "production" && process.env.VTPASS_ENV !== "live") return false;
+  return true;
 }
 
 /**
@@ -75,7 +81,7 @@ const vtpass: Vendor = {
   id: "vtpass",
   name: "VTPass",
   covers(service: ServiceKind, countryCode: string): boolean {
-    // Scoped to Nigerian electricity — airtime and data go through Reloadly.
+    // Scoped to Nigerian electricity - airtime and data go through Reloadly.
     return service === "electricity" && countryCode === "NG";
   },
   isConfigured: isVtpassConfigured,
@@ -128,13 +134,23 @@ const vtpass: Vendor = {
 
       // VTPass returns code "000" on acceptance; the transaction itself is
       // "delivered" (token issued) or "pending" (will complete shortly).
-      const delivered = code === "000" && (status === "delivered" || status === "pending");
+      // A prepaid order is only delivered when a token actually exists -
+      // "pending", or "delivered" with no token found, stays in the
+      // non-terminal "processing" state instead of stranding the buyer
+      // with a delivered receipt and nothing to type into the meter.
+      const accepted = code === "000" && (status === "delivered" || status === "pending");
+      const delivered = accepted && status === "delivered" && Boolean(token);
+      const processing = accepted && !delivered;
       const description = typeof tx.response_description === "string" ? tx.response_description : undefined;
       return {
         delivered,
+        processing,
         ref,
         token,
-        message: delivered ? undefined : description || `VTPass reported "${status || code || "unknown"}"`,
+        message:
+          delivered || processing
+            ? undefined
+            : description || `VTPass reported "${status || code || "unknown"}"`,
       };
     } catch (err) {
       console.error("[vtpass] request failed", err);

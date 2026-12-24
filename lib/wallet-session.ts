@@ -1,5 +1,6 @@
 import { createWalletClient, custom, type EIP1193Provider } from "viem";
 import { buildAuthMessage } from "@/lib/auth-message";
+import { withTimeout } from "@/lib/web3";
 
 /**
  * Client-side wallet session store.
@@ -62,7 +63,7 @@ export async function signInWithWallet(opts: {
 }): Promise<{ ok: boolean; error?: string }> {
   try {
     // 1. Server-issued, time-limited nonce (pins issuedAt).
-    const nonceRes = await fetch("/api/auth/nonce");
+    const nonceRes = await fetch("/api/auth/nonce", { signal: AbortSignal.timeout(15_000) });
     if (!nonceRes.ok) throw new Error("Couldn't start sign-in. Please try again.");
     const { token, nonce, issuedAt } = await nonceRes.json();
 
@@ -74,13 +75,20 @@ export async function signInWithWallet(opts: {
       issuedAt,
       domain: window.location.host,
     });
-    const signature = await walletClient.signMessage({ account: opts.address, message });
+    // Hard cap: a wallet popup that never appears (locked extension, hidden
+    // prompt) must not leave the header stuck on "Signing in" forever.
+    const signature = await withTimeout(
+      walletClient.signMessage({ account: opts.address, message }),
+      60_000,
+      "Your wallet is taking too long to sign. Open your wallet, approve the signature, then try again.",
+    );
 
     // 3. Server verifies nonce + message + signature, then sets the session cookie.
     const res = await fetch("/api/auth/verify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address: opts.address, message, signature, nonceToken: token }),
+      signal: AbortSignal.timeout(15_000),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -100,7 +108,7 @@ export async function signOutSession(): Promise<void> {
   try {
     await fetch("/api/auth/logout", { method: "POST" });
   } catch {
-    // Ignore — we sign out locally regardless.
+    // Ignore - we sign out locally regardless.
   }
   state = { status: "signedOut" };
   emit();

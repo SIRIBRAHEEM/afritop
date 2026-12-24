@@ -1,5 +1,5 @@
 /**
- * Africa's Talking — Airtime API client.
+ * Africa's Talking - Airtime API client.
  *
  * Sandbox:   https://api.sandbox.africastalking.com/version1/airtime/send
  * Production: https://api.africastalking.com/version1/airtime/send
@@ -25,7 +25,14 @@ export interface AirtimeResult {
  * is only meaningful against the sandbox API, which `AT_ENV` selects.
  */
 export function isAirtimeConfigured(): boolean {
-  return Boolean(process.env.AT_API_KEY && process.env.AT_USERNAME);
+  if (!process.env.AT_API_KEY || !process.env.AT_USERNAME) return false;
+  // Fail closed in production: sandbox airtime is fake, so it must never
+  // count as a live delivery path for real USDC orders.
+  if (process.env.NODE_ENV === "production") {
+    if (process.env.AT_ENV !== "live") return false;
+    if (process.env.AT_USERNAME === "sandbox") return false;
+  }
+  return true;
 }
 
 /** Returns null when Africa's Talking is not configured (callers fall back to simulation). */
@@ -43,19 +50,28 @@ export async function sendAirtime(recipients: AirtimeRecipient[]): Promise<Airti
     recipients: JSON.stringify(recipients),
   });
 
-  const res = await fetch(`${base}/version1/airtime/send`, {
-    method: "POST",
-    headers: {
-      apiKey: process.env.AT_API_KEY as string,
-      Accept: "application/json",
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: body.toString(),
-    cache: "no-store",
-  });
+  // Network failures must surface as a failed delivery, not an exception:
+  // an uncaught throw here used to strand the order in "paid" with the
+  // customer's USDC already taken and no failure record.
+  let res: Response;
+  try {
+    res = await fetch(`${base}/version1/airtime/send`, {
+      method: "POST",
+      headers: {
+        apiKey: process.env.AT_API_KEY as string,
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: body.toString(),
+      cache: "no-store",
+    });
+  } catch (err) {
+    console.error("[africastalking] request failed", err);
+    return { delivered: false, message: "Airtime request failed. Please contact support." };
+  }
 
   const data = await res.json().catch(() => ({}));
-  console.log("[africastalking] response", JSON.stringify(data));
+  console.log("[africastalking] response status", res.status);
   if (!res.ok) {
     console.error("[africastalking] API error", res.status, data);
     return { delivered: false, message: data?.message || `Africa's Talking error (${res.status})` };

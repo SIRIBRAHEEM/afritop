@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/fx-rates
  *
- * The live USD → local-currency rates for the four AfriTop markets — the same
+ * The live USD -> local-currency rates for the four AfriTop markets - the same
  * numbers `/api/checkout` charges at, so the ticker and the order total can't
  * disagree.
  *

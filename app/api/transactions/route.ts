@@ -5,7 +5,7 @@ import { listOrdersByWallet } from "@/lib/store";
 export const runtime = "nodejs";
 
 /**
- * GET /api/transactions — the signed-in wallet's cloud history (newest first).
+ * GET /api/transactions - the signed-in wallet's cloud history (newest first).
  * When no valid session is present we return an empty list plus
  * `authenticated: false` so the UI can show the sign-in prompt instead.
  */

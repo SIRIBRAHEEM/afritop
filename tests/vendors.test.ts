@@ -128,10 +128,12 @@ describe("delivery report", () => {
 });
 
 describe("strict delivery", () => {
-  it("is off unless explicitly enabled", () => {
+  it("is on by default so simulated routes never take real USDC", () => {
     clearAll();
-    expect(strictDelivery()).toBe(false);
+    expect(strictDelivery()).toBe(true);
     process.env.AFRITOP_REQUIRE_REAL_DELIVERY = "true";
     expect(strictDelivery()).toBe(true);
+    process.env.AFRITOP_REQUIRE_REAL_DELIVERY = "false";
+    expect(strictDelivery()).toBe(false);
   });
 });

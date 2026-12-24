@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { effectiveRate } from "@/lib/fx";
 
 const CURRENCIES: { code: string; symbol: string; label: string }[] = [
-  { code: "NGN", symbol: "₦1", label: "Nigeria" },
-  { code: "GHS", symbol: "GH₵1", label: "Ghana" },
-  { code: "KES", symbol: "KSh1", label: "Kenya" },
-  { code: "ZAR", symbol: "R1", label: "South Africa" },
+  { code: "NGN", symbol: "₦", label: "Nigeria" },
+  { code: "GHS", symbol: "GH₵", label: "Ghana" },
+  { code: "KES", symbol: "KSh", label: "Kenya" },
+  { code: "ZAR", symbol: "R", label: "South Africa" },
 ];
 
 /**
@@ -65,7 +66,7 @@ export function LiveFxRates() {
   const [lastUpdated, setLastUpdated] = React.useState<Date | null>(null);
   const mountedRef = React.useRef(true);
 
-  // Initial load — runs once on mount.
+  // Initial load - runs once on mount.
   React.useEffect(() => {
     mountedRef.current = true;
     fetch("/api/fx-rates")
@@ -93,7 +94,7 @@ export function LiveFxRates() {
     };
   }, []);
 
-  // Poll every 60 seconds — uses a ref so we never call setState in the effect.
+  // Poll every 60 seconds - uses a ref so we never call setState in the effect.
   const pollRef = React.useRef<ReturnType<typeof setInterval>>(undefined);
   React.useEffect(() => {
     async function poll() {
@@ -116,43 +117,58 @@ export function LiveFxRates() {
     return () => clearInterval(pollRef.current);
   }, []);
 
+  // Show the rate customers are actually charged at (mid-market minus
+  // our 2% spread - see lib/fx), not the raw mid-market rate. Showing
+  // mid-market here while checkout charges the spread rate reads as a
+  // hidden margin.
   const rateEntries = CURRENCIES.map((c) => ({
     code: c.code,
     symbol: c.symbol,
-    rate: rates?.[c.code] ?? 0,
+    label: c.label,
+    rate: rates?.[c.code] ? effectiveRate(rates[c.code]) : 0,
   }));
+  const anyRate = rateEntries.some((e) => e.rate > 0);
 
   return (
     <div className="flex flex-wrap gap-2.5">
       {!rates ? (
-        // Skeleton placeholders
+        // Skeleton placeholders - keep the currency code as real text so
+        // the chip never reads as a blank "-> $1" before rates load.
         CURRENCIES.map((c) => (
           <span
             key={c.code}
             className="inline-flex items-center gap-1 border-2 border-ink-950 bg-paper px-4 py-2 font-mono text-sm text-ink-950"
+            role="img"
+            aria-label={`Loading ${c.label} rate`}
           >
-            <span className="inline-block h-4 w-6 animate-pulse bg-ink-200" />
-            <span className="text-ink-400">→ $</span>1 ·
-            <span className="inline-block h-4 w-16 animate-pulse bg-ink-200" />
+            $1 = {c.symbol}
+            <span className="inline-block h-4 w-14 animate-pulse bg-ink-200" aria-hidden="true" />
           </span>
         ))
+      ) : !anyRate ? (
+        <span className="inline-flex items-center border-2 border-ink-950 bg-paper px-4 py-2 font-mono text-sm text-ink-950">
+          Live rates unavailable right now. Checkout will show your exact total before you pay.
+        </span>
       ) : (
         <>
           {rateEntries.map((entry) => (
             <span
               key={entry.code}
               className="group relative border-2 border-ink-950 bg-paper px-4 py-2 font-mono text-sm text-ink-950 transition-all duration-200 hover:-translate-y-0.5"
+              role="img"
+              aria-label={
+                entry.rate > 0
+                  ? `1 US dollar equals ${entry.rate} ${entry.code} (${entry.label})`
+                  : `${entry.label} rate unavailable`
+              }
             >
-              {entry.code}{" "}
-              <span className="text-ink-400">
-                → $<span className="text-ink-600">1</span>
-              </span>{" "}
-              ·{" "}
+              $1 = {entry.symbol}
               {entry.rate > 0 ? (
                 <AnimatedRate value={entry.rate} decimals={entry.code === "NGN" ? 0 : 1} />
               ) : (
-                "–"
-              )}
+                "-"
+              )}{" "}
+              <span className="text-ink-500">{entry.code}</span>
 
               {/* Live dot indicator */}
               <span
@@ -162,14 +178,19 @@ export function LiveFxRates() {
                 )}
                 title={
                   error
-                    ? "Using cached rates"
+                    ? "Rate feed unavailable - showing the last known rates"
                     : lastUpdated
                       ? `Updated ${lastUpdated.toLocaleTimeString()}`
-                      : "Loading…"
+                      : "Loading..."
                 }
               />
             </span>
           ))}
+          {error && (
+            <span className="inline-flex items-center border-2 border-ink-950 bg-paper px-3 py-2 text-xs font-bold text-red-600 dark:text-red-400">
+              Rates may be stale
+            </span>
+          )}
         </>
       )}
     </div>

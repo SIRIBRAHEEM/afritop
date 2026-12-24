@@ -11,11 +11,13 @@ import { ServiceIcon } from "@/components/ui/ServiceIcon";
 import { CountryFlag } from "@/components/ui/CountryFlag";
 import { LiveDeliveriesChart } from "@/components/LiveDeliveriesChart";
 
+// Counts derive from the catalog so they can never drift from what is
+// actually on sale.
 const STATS = [
-  { v: 99, suffix: "%", l: "delivery success rate" },
-  { v: 14, suffix: "", l: "mobile networks" },
-  { v: 11, suffix: "", l: "power utilities" },
-  { v: 60, prefix: "<", suffix: "s", l: "average delivery" },
+  { v: COUNTRIES.length, suffix: "", l: "countries" },
+  { v: COUNTRIES.reduce((n, c) => n + c.networks.length, 0), suffix: "", l: "mobile networks" },
+  { v: COUNTRIES.reduce((n, c) => n + c.distributors.length, 0), suffix: "", l: "power utilities" },
+  { v: SERVICES.length, suffix: "", l: "services" },
 ];
 
 const STEPS = [
@@ -28,19 +30,19 @@ const STEPS = [
     text: "Connect any EVM wallet and pay in stable USDC on Arc. Every payment is confirmed on-chain.",
   },
   {
-    title: "Delivered in seconds",
-    text: "The moment payment settles, we credit the phone or meter. Receipt in your history.",
+    title: "Delivery sent",
+    text: "After payment confirms on Arc, we send the top-up or token and save your receipt. Most deliveries land in under a minute.",
   },
 ];
 
 const FEATURES = [
   {
-    title: "Instant delivery",
-    text: "Airtime credits hit the number in seconds. Electricity tokens are generated the moment payment settles.",
+    title: "Fast delivery",
+    text: "Delivery starts as soon as your payment confirms on Arc. Most top-ups land in under a minute, subject to network and provider delays.",
   },
   {
     title: "Transparent pricing",
-    text: "You pay face value plus a flat 1.5% platform fee, all shown before you pay. No hidden margins.",
+    text: "Face value converted at the live rate (mid-market plus a 2% exchange spread), plus a flat 1.5% platform fee with a $0.05 minimum. Every part is shown before you pay.",
   },
   {
     title: "USDC-first payments",
@@ -59,7 +61,7 @@ export default function Home() {
 
   return (
     <>
-      {/* ── Hero ─────────────────────────────────────────────── */}
+      {/* Hero */}
       <section className="relative overflow-hidden border-b-2 border-ink-950 bg-paper">
         {/* Liquid blobs drifting behind the hero glass */}
         <span
@@ -79,14 +81,14 @@ export default function Home() {
         />
         <div className="relative mx-auto max-w-6xl px-4 pb-14 pt-14 sm:px-6 lg:pb-16 lg:pt-20">
           <div className="grid items-end gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:gap-14">
-            {/* Big monospace headline — left */}
+            {/* Big monospace headline - left */}
             <div className="animate-fade-up">
               <span className="inline-flex items-center gap-2 border-2 border-ink-950 bg-brand-50 px-3.5 py-1.5 text-xs font-medium text-brand-700">
                 <span className="relative flex size-2">
                   <span className="animate-ping-slow absolute inline-flex size-2 bg-ink-950" />
                   <span className="relative inline-flex size-2 bg-ink-950" />
                 </span>
-                Now live in Nigeria · Ghana · Kenya · South Africa
+                Nigeria · Ghana · Kenya · South Africa
               </span>
 
               <h1 className="mt-7 font-display text-hero font-semibold text-ink-950">
@@ -95,7 +97,7 @@ export default function Home() {
               </h1>
             </div>
 
-            {/* Supporting paragraph + black CTA — right */}
+            {/* Supporting paragraph + black CTA - right */}
             <div className="animate-fade-up lg:pb-2" style={{ animationDelay: "120ms" }}>
               <p className="text-lg leading-relaxed text-ink-500">
                 Buy airtime, data bundles and prepaid electricity for Nigeria, Ghana,
@@ -127,7 +129,6 @@ export default function Home() {
                     <dt className="font-display text-3xl font-bold text-ink-950 sm:text-4xl">
                       <NumberTicker
                         value={s.v}
-                        prefix={s.prefix ?? ""}
                         suffix={s.suffix}
                       />
                     </dt>
@@ -138,7 +139,7 @@ export default function Home() {
             </div>
           </div>
 
-          {/* ── Product preview panel ────────────────────────── */}
+          {/* Product preview panel */}
           <div className="mt-14 animate-fade-up lg:mt-20" style={{ animationDelay: "200ms" }}>
             <div className="glass overflow-hidden">
               {/* Browser chrome bar */}
@@ -153,8 +154,11 @@ export default function Home() {
                   <span className="grid size-4 place-items-center border-2 border-ink-950 bg-surface" aria-hidden="true">
                     <svg viewBox="0 0 24 24" className="size-2.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="m21 21-4.3-4.3M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16z" /></svg>
                   </span>
-                  <span className="hidden font-mono text-xs font-bold text-ink-950 sm:block">afritop.app / buy</span>
+                  <span className="hidden font-mono text-xs font-bold text-ink-950 sm:block">afritop.vercel.app / buy</span>
                 </div>
+                <span className="border-2 border-ink-950 bg-sun-50 px-1.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-ink-950">
+                  Sample preview
+                </span>
                 <span className="grid size-8 place-items-center border-2 border-ink-950 bg-surface text-ink-950" aria-hidden="true">
                   <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 4v6h6M23 20v-6h-6M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4-4.64 4.36A9 9 0 0 1 3.51 15" /></svg>
                 </span>
@@ -167,42 +171,41 @@ export default function Home() {
               </div>
 
               <div className="grid md:grid-cols-[210px_1fr]">
-                {/* Sidebar — black bar placeholders */}
+                {/* Sidebar - sample navigation labels */}
                 <aside className="hidden border-r-2 border-ink-950 bg-paper p-4 md:block" aria-hidden="true">
-                  <div className="space-y-3">
-                    <span className="block h-2.5 w-3/4 bg-ink-950" />
-                    <span className="block h-2.5 w-full bg-ink-950" />
-                    <span className="block h-2.5 w-1/2 bg-ink-950" />
-                    <span className="block h-2.5 w-2/3 bg-ink-950" />
-                    <span className="block h-2.5 w-5/6 bg-ink-950" />
+                  <div className="space-y-2 text-xs font-bold text-ink-950">
+                    <span className="block border-2 border-ink-950 bg-surface px-2.5 py-1.5">Buy airtime</span>
+                    <span className="block px-2.5 py-1.5 text-ink-500">Data bundles</span>
+                    <span className="block px-2.5 py-1.5 text-ink-500">Electricity</span>
+                    <span className="block px-2.5 py-1.5 text-ink-500">Transactions</span>
                   </div>
-                  <div className="mt-6 border-t-2 border-ink-950 pt-4">
-                    <span className="block h-2 w-2/3 bg-ink-950" />
-                    <span className="mt-3 block h-2 w-1/2 bg-ink-950" />
+                  <div className="mt-6 border-t-2 border-ink-950 pt-4 text-xs font-bold text-ink-500">
+                    <span className="block px-2.5 py-1">Docs</span>
+                    <span className="block px-2.5 py-1">Support</span>
                   </div>
                 </aside>
 
                 {/* Main panel */}
                 <div className="p-5 sm:p-6">
-                  {/* Tab bar — active white pill, rest text on dark bar */}
-                  <div className="flex items-center gap-2 border-2 border-ink-950 bg-night px-3 py-2">
-                    {/* Active tab — white pill with FIXED dark text: ink-950 flips
+                  {/* Tab bar - active white pill, rest text on dark bar */}
+                  <div aria-hidden="true" className="flex items-center gap-2 border-2 border-ink-950 bg-night px-3 py-2">
+                    {/* Active tab - white pill with FIXED dark text: ink-950 flips
                         to white in dark mode, which would make this white-on-white. */}
                     <span className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-[#0a0a0a]">Airtime</span>
-                    <span className="px-3 py-1.5 text-xs font-medium text-white/60">Data</span>
-                    <span className="px-3 py-1.5 text-xs font-medium text-white/60">Electricity</span>
+                    <span className="px-3 py-1.5 text-xs font-medium text-white/75">Data</span>
+                    <span className="px-3 py-1.5 text-xs font-medium text-white/75">Electricity</span>
                   </div>
 
                   <div className="mt-5 grid gap-5 lg:grid-cols-[1.25fr_1fr]">
-                    {/* Live deliveries chart — polls /api/stats for REAL on-site
+                    {/* Live deliveries chart - polls /api/stats for REAL on-site
                         transactions. bg-surface (not bg-paper): in light mode
                         paper is lime, which would swallow the lime area fill. */}
                     <div className="border-2 border-ink-950 bg-surface p-4">
                       <LiveDeliveriesChart />
                     </div>
 
-                    {/* Live receipt card */}
-                    <div className="border-2 border-ink-950 bg-surface p-5">
+                    {/* Sample receipt card */}
+                    <div aria-hidden="true" className="border-2 border-ink-950 bg-surface p-5">
                       <div className="flex items-center justify-between">
                         <span className="grid size-9 place-items-center border-2 border-ink-950 bg-brand-50 text-ink-950">
                           <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -240,8 +243,8 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* Secondary receipt cards — ECG + Safaricom */}
-                  <div className="mt-5 grid grid-cols-2 gap-4">
+                  {/* Secondary receipt cards - ECG + Safaricom */}
+                  <div aria-hidden="true" className="mt-5 grid grid-cols-2 gap-4">
                     <div className="border-2 border-ink-950 bg-surface p-4">
                       <p className="text-[11px] font-bold uppercase tracking-widest text-ink-500">Electricity · ECG</p>
                       <p className="mt-1 font-mono text-sm font-bold tracking-widest text-ink-950">4623-9182-…</p>
@@ -260,11 +263,11 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ── Trust marquee ───────────────────────────────────── */}
+      {/* Trust marquee */}
       <section className="border-b-2 border-ink-950 bg-paper py-6">
         <Marquee speed={32} className="mx-auto max-w-6xl">
           <span className="flex items-center gap-2 text-xs font-medium uppercase tracking-widest text-ink-500">
-            <span className="size-2 bg-ink-950" /> Powered by Africa&apos;s Talking
+            <span className="size-2 bg-ink-950" /> Airtime, data and electricity
           </span>
           <span className="flex items-center gap-2 text-xs font-medium uppercase tracking-widest text-ink-500">
             <span className="size-2 bg-ink-950" /> USDC payments on Arc by Circle
@@ -276,12 +279,12 @@ export default function Home() {
             <span className="size-2 bg-ink-950" /> On-chain verified
           </span>
           <span className="flex items-center gap-2 text-xs font-medium uppercase tracking-widest text-ink-500">
-            <span className="size-2 bg-ink-950" /> 14 mobile networks
+            <span className="size-2 bg-ink-950" /> {COUNTRIES.reduce((n, c) => n + c.networks.length, 0)} mobile networks
           </span>
         </Marquee>
       </section>
 
-      {/* ── Services ─────────────────────────────────────────── */}
+      {/* Services */}
       <section id="services" className="relative overflow-hidden border-b-2 border-ink-950 bg-paper py-20 sm:py-24">
         <span
           className="liquid-blob"
@@ -305,7 +308,7 @@ export default function Home() {
             {SERVICES.map((s, i) => (
               <Link
                 key={s.id}
-                href="/buy"
+                href={`/buy?service=${s.id}`}
                 className="group relative block h-full glass p-7 transition-all duration-200 hover:-translate-y-1"
               >
                 <span className="absolute right-6 top-5 font-display text-3xl text-brand-500 transition-colors group-hover:text-brand-400">
@@ -320,13 +323,13 @@ export default function Home() {
                 <p className="mt-2 text-sm leading-relaxed text-ink-500">{s.tagline}</p>
                 {routeStatus(delivery, s.id, "NG") === "simulated" && (
                   <span className="mt-3 inline-block border border-ink-950 bg-sun-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sun-800">
-                    Simulated delivery
+                    Coming soon in Nigeria
                   </span>
                 )}
                 <div className="mt-6 flex items-center justify-between pt-4 text-sm">
                   <span className="font-medium text-ink-950">
                     {s.id === "airtime" && `from ${formatLocal(ng.minAirtime, "NGN")}`}
-                    {s.id === "data" && "from ₦300 / 500MB"}
+                    {s.id === "data" && `from ${formatLocal(Math.min(...Object.values(ng.bundles).flat().map((b) => b.price)), "NGN")}`}
                     {s.id === "electricity" && `from ${formatLocal(ng.minElectricity, "NGN")}`}
                   </span>
                   <span className="flex items-center gap-1 font-medium text-ink-500 transition-colors group-hover:text-ink-950">
@@ -342,7 +345,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ── How it works ─────────────────────────────────────── */}
+      {/* How it works */}
       <section id="how-it-works" className="relative overflow-hidden scroll-mt-20 border-b-2 border-ink-950 bg-paper py-20 sm:py-24">
         <span
           className="liquid-blob"
@@ -356,7 +359,7 @@ export default function Home() {
               Top-up in three quick steps
             </h2>
             <p className="mt-4 text-lg text-ink-500">
-              The fastest way to top-up, from choosing to delivered in under a minute.
+              Choose, pay in USDC, and track delivery from your receipt.
             </p>
           </div>
 
@@ -378,7 +381,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ── Countries ────────────────────────────────────────── */}
+      {/* Countries */}
       <section id="countries" className="relative overflow-hidden scroll-mt-20 border-b-2 border-ink-950 bg-paper py-20 sm:py-24">
         <span
           className="liquid-blob"
@@ -402,7 +405,7 @@ export default function Home() {
             {COUNTRIES.map((c) => (
               <Link
                 key={c.code}
-                href="/buy"
+                href={`/buy?country=${c.code.toLowerCase()}`}
                 className="group glass p-6 transition-all duration-200 hover:-translate-y-1"
               >
                 <div className="flex items-center justify-between">
@@ -424,7 +427,8 @@ export default function Home() {
                   ))}
                 </div>
                 <p className="mt-4 pt-3 text-xs text-ink-500">
-                  {c.distributors.length} power utilities · {c.networks.length} networks
+                  {c.distributors.length} {c.distributors.length === 1 ? "power utility" : "power utilities"} ·{" "}
+                  {c.networks.length} networks
                 </p>
               </Link>
             ))}
@@ -432,10 +436,10 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ── Supported payment networks ─────────────────────── */}
+      {/* Supported payment networks */}
       <PaymentNetworks />
 
-      {/* ── Why Afritop ──────────────────────────────────────── */}
+      {/* Why Afritop */}
       <section id="pricing" className="relative overflow-hidden scroll-mt-20 border-b-2 border-ink-950 bg-paper py-20 sm:py-24">
         <span
           className="liquid-blob"
@@ -467,12 +471,12 @@ export default function Home() {
             ))}
           </div>
 
-          {/* FX transparency — live rates */}
+          {/* FX transparency - live rates */}
           <div className="glass mt-10 flex flex-col items-center justify-between gap-6 p-8 sm:flex-row">
             <div>
               <h3 className="font-display text-xl font-bold text-ink-950">Live exchange rates</h3>
               <p className="mt-1 text-sm text-ink-500">
-                Real-time rates from Frankfurter API. Updated every 60 seconds. Rates shown at checkout.
+                Checkout rates (mid-market plus 2% spread), refreshed every 60 seconds. The rate shown here is the rate you pay, before the 1.5% platform fee.
               </p>
             </div>
             <LiveFxRates />
@@ -480,7 +484,7 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ── FAQ ──────────────────────────────────────────────── */}
+      {/* FAQ */}
       <section id="faq" className="scroll-mt-20 border-b-2 border-ink-950 bg-paper py-20 sm:py-24">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-2xl text-center">
@@ -509,8 +513,8 @@ export default function Home() {
         </div>
       </section>
 
-      {/* ── CTA ──────────────────────────────────────────────── */}
-      {/* py-20 sm:py-24 — matches every other section so the night panel
+      {/* CTA */}
+      {/* py-20 sm:py-24 - matches every other section so the night panel
           floats with breathing room instead of butting into the section
           divider above it (the "black line"). */}
       <section className="relative overflow-hidden bg-paper px-4 py-20 sm:px-6 sm:py-24">
@@ -526,9 +530,9 @@ export default function Home() {
             style={{ background: "radial-gradient(circle, rgba(47,107,255,0.8), rgba(47,107,255,0.1))", width: 360, height: 360, right: -140, bottom: -120, opacity: 0.45, animationDelay: "9s" }}
             aria-hidden="true"
           />
-          {/* Lime top accent strip — crisp flat edge on the night panel. */}
+          {/* Lime top accent strip - crisp flat edge on the night panel. */}
           <div className="absolute inset-x-0 top-0 h-1.5 bg-sun-300" aria-hidden="true" />
-          {/* Corner bolts — echo the flash-bolt logo mark, on-brand in both themes. */}
+          {/* Corner bolts - echo the flash-bolt logo mark, on-brand in both themes. */}
           <svg viewBox="0 0 24 24" className="absolute left-4 top-4 size-3.5 text-sun-300 sm:left-6 sm:top-6" fill="currentColor" aria-hidden="true">
             <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
           </svg>
@@ -546,7 +550,7 @@ export default function Home() {
               <span className="text-sun-300">Your meter is running.</span>
             </h2>
             <p className="mx-auto mt-4 max-w-xl text-white/70">
-              Solve it in seconds. Pay in USDC from your own wallet and the top-up lands instantly.
+              Pay in USDC from your own wallet and track the top-up from your receipt.
             </p>
             <Link
               href="/buy"

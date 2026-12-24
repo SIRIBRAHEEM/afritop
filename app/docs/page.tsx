@@ -3,6 +3,7 @@ import Link from "next/link";
 import { COUNTRIES } from "@/lib/catalog";
 import { CountryFlag } from "@/components/ui/CountryFlag";
 import { ServiceIcon } from "@/components/ui/ServiceIcon";
+import { BookOpen } from "lucide-react";
 
 export const metadata: Metadata = {
   title: "Documentation",
@@ -76,9 +77,12 @@ export default function DocsPage() {
       </div>
 
       <div className="relative mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
-        {/* ── Hero ── */}
+        {/* Hero */}
         <div className="max-w-3xl">
-          <p className="text-sm font-bold uppercase tracking-widest text-brand-600">📖 Documentation</p>
+          <p className="flex items-center gap-2 text-sm font-bold uppercase tracking-widest text-brand-600">
+            <BookOpen className="size-4" aria-hidden="true" />
+            Documentation
+          </p>
           <h1 className="mt-2 font-display text-h2 font-semibold text-ink-900">
             Afritop documentation
           </h1>
@@ -101,8 +105,8 @@ export default function DocsPage() {
         </div>
 
         <div className="mt-12 lg:grid lg:grid-cols-[230px_1fr] lg:gap-10">
-          {/* ── Sticky TOC (desktop) ── */}
-          {/* sticky lives on this wrapper — .glass sets position:relative, which
+          {/* Sticky TOC (desktop) */}
+          {/* sticky lives on this wrapper - .glass sets position:relative, which
               would override the sticky utility if they shared an element. */}
           <div className="hidden lg:block">
             <div className="lg:sticky lg:top-24">
@@ -132,7 +136,7 @@ export default function DocsPage() {
             </div>
           </div>
 
-          {/* ── Content ── */}
+          {/* Content */}
           <div className="space-y-8">
             {/* Getting started */}
             <Section id="quick-start" title="Getting started" lead="A first top-up takes about 30 seconds. No account, no sign-up, no card.">
@@ -175,7 +179,8 @@ export default function DocsPage() {
                     </div>
                     <h3 className="mt-3 text-sm font-extrabold text-ink-900">{c.name}</h3>
                     <p className="mt-1 text-xs leading-relaxed text-ink-500">
-                      {c.networks.length} mobile networks · {c.distributors.length} power utilities
+                      {c.networks.length} mobile networks · {c.distributors.length}{" "}
+                      {c.distributors.length === 1 ? "power utility" : "power utilities"}
                     </p>
                   </div>
                 ))}
@@ -198,13 +203,13 @@ export default function DocsPage() {
             </Section>
 
             {/* Payments */}
-            <Section id="payments" title="How payments work" lead="Payments settle in USDC on Arc, Circle's stablecoin Layer-1 built for exactly this.">
+            <Section id="payments" title="How payments work" lead="Arc Mainnet is for real top-ups. Arc Testnet uses test USDC and testnet delivery.">
               <ul className="mt-6 space-y-4">
                 <li className="flex gap-3">
                   <span className="grid size-6 shrink-0 place-items-center border-2 border-ink-950 bg-paper font-mono text-[11px] font-bold text-ink-950">1</span>
                   <p className="text-sm leading-relaxed text-ink-600">
                     <strong className="text-ink-900">Your wallet pays, not us.</strong> When you tap pay, your wallet opens and you
-                    approve the exact USDC amount. Your funds only move on your approval. We never hold them.
+                    approve the exact USDC amount. Your funds only move on your approval, then land in the Afritop receiver wallet while delivery is completed or reviewed for refund.
                   </p>
                 </li>
                 <li className="flex gap-3">
@@ -224,10 +229,14 @@ export default function DocsPage() {
               </ul>
               <div className="mt-6 flex flex-wrap gap-2">
                 {[
-                  { label: "Arc Mainnet", mono: true },
-                  { label: "Network: Arc (EVM L1 by Circle)", mono: false },
+                  { label: "Mainnet: chain 5042", mono: true },
+                  { label: "Mainnet RPC: rpc.mainnet.arc.io", mono: true },
+                  { label: "Mainnet explorer: explorer.arc.io", mono: true },
+                  { label: "Arc Testnet: chain 5042002", mono: true },
+                  { label: "Testnet RPC: rpc.testnet.arc.io", mono: true },
+                  { label: "Testnet explorer: explorer.testnet.arc.io", mono: true },
+                  { label: "USDC: 0x3600...0000 on both", mono: true },
                   { label: "Gas: paid in USDC", mono: false },
-                  { label: "Chain ID 5042", mono: true },
                 ].map((c) => (
                   <span key={c.label} className="border-2 border-ink-950 bg-paper px-3 py-1.5 font-mono text-xs font-bold text-ink-950">
                     {c.label}
@@ -235,11 +244,11 @@ export default function DocsPage() {
                 ))}
               </div>
               <p className="mt-4 border-2 border-ink-950 bg-sun-50 px-4 py-3 text-xs leading-relaxed text-sun-800">
-                <strong className="text-ink-900">What&apos;s delivered today.</strong> Top-ups are
-                vended through live partners — Reloadly for airtime and data in every country,
-                VTPass for Nigerian prepaid electricity. Any route that doesn&apos;t have a partner
-                connected yet is clearly labelled <em>simulated</em> before you pay,
-                so you never pay real USDC for something that isn&apos;t issued.
+                <strong className="text-ink-900">Mainnet and testnet are separate.</strong>{" "}
+                Mainnet top-ups are vended through live partners, and any route without a
+                live partner has real payment disabled. On Arc Testnet the payment
+                is made with test USDC and no real airtime, data or
+                electricity is issued. An order keeps the network selected at checkout.
               </p>
             </Section>
 
@@ -263,8 +272,10 @@ export default function DocsPage() {
                 ))}
               </div>
               <p className="mt-5 border-l-2 border-ink-950 bg-paper px-4 py-3 text-xs leading-relaxed text-ink-500">
-                <strong className="text-ink-900">First time on Arc?</strong> Your wallet will be asked to add the Arc network.
-                Approve it once and you&apos;re set. If nothing opens when you tap pay, install any of the wallets above and reload.
+                <strong className="text-ink-900">First time on Arc?</strong> Your wallet may ask
+                to add Arc Mainnet or Arc Testnet, depending on the toggle. Approve the network
+                shown at checkout. If nothing opens when you tap pay, install any of the wallets
+                above and reload.
               </p>
             </Section>
 
@@ -314,7 +325,8 @@ export default function DocsPage() {
               <div className="mt-6 space-y-4">
                 {[
                   { q: "Nothing happens when I tap pay", a: "No wallet is installed or detected. Install MetaMask, Coinbase, Trust or Rabby, reload and try again. We detect it automatically." },
-                  { q: "My wallet says 'add network'", a: "Approve adding Arc once. That's the network we settle on, and it's a one-time step." },
+                  { q: "My wallet says 'add network'", a: "Approve adding the Arc network shown at checkout. Mainnet and Testnet are separate networks, so your wallet may ask once for each." },
+                  { q: "I paid on testnet but nothing arrived", a: "That is expected. Arc Testnet uses test USDC, so no real top-up is sent. Switch the toggle to Arc Mainnet for a real top-up." },
                   { q: "Payment sent but still confirming", a: "If your transfer shows on the explorer, tap Check again and we'll finish the top-up. If it failed on-chain, nothing was charged. Just start a new payment." },
                   { q: "Top-up hasn't arrived", a: "Usually a seconds-level delay from the network operator. Check your receipt status; if it shows Delivered, the vendor has sent it." },
                   { q: "Wrong number entered", a: "Always double-check the number before approving payment. Top-ups go to the number you entered and are final once sent." },
@@ -334,7 +346,7 @@ export default function DocsPage() {
                   href="https://wa.me/2348168969816"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 border-2 border-ink-950 bg-[#25D366] px-5 py-3 text-sm font-bold text-white transition-all hover:-translate-y-0.5"
+                  className="inline-flex items-center gap-2 border-2 border-ink-950 bg-[#25D366] px-5 py-3 text-sm font-bold text-night transition-all hover:-translate-y-0.5"
                 >
                   WhatsApp support
                 </a>
@@ -345,12 +357,12 @@ export default function DocsPage() {
                   Email the team
                 </a>
                 <a
-                  href="https://x.com/AfriTopapp"
+                  href="https://x.com/siribraheem33"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 border-2 border-ink-950 bg-night px-5 py-3 text-sm font-bold text-white transition-all hover:-translate-y-0.5 hover:bg-ink-800"
                 >
-                  @AfriTopapp on X
+                  @siribraheem33 on X
                 </a>
               </div>
               <p className="mt-5 text-xs leading-relaxed text-ink-500">

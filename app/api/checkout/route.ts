@@ -2,11 +2,20 @@ import { NextResponse } from "next/server";
 import { SERVICES, getCountry, getProvider, findBundle, type ServiceId } from "@/lib/catalog";
 import { toUsd, platformFee, round2 } from "@/lib/fx";
 import { getFxRates } from "@/lib/fx-rates";
-import { addOrder, getOrder, updateOrder } from "@/lib/store";
+import { addOrder, durableStoreRequired, getOrder, updateOrder } from "@/lib/store";
 import { createCheckoutSession, isCircleConfigured } from "@/lib/circle";
 import { canDeliver, strictDelivery } from "@/lib/vendors";
-import { paymentReceiver, paymentsEnabled } from "@/lib/chains";
-import { uid, normalizePhone, isValidPhone, isValidMeter } from "@/lib/utils";
+import { reloadlyBundle, vtpassServiceId } from "@/lib/vendors/codes";
+import { isReloadlyConfigured } from "@/lib/vendors/reloadly";
+import { isVtpassConfigured } from "@/lib/vendors/vtpass";
+import {
+  getUsdcChainByNetwork,
+  orderNetwork,
+  parseArcNetwork,
+  paymentReceiver,
+  paymentsEnabled,
+} from "@/lib/chains";
+import { uid, normalizeRecipient, isValidPhone, isValidMeter } from "@/lib/utils";
 
 export const runtime = "nodejs";
 
@@ -29,13 +38,14 @@ function requestOrigin(request: Request): string {
  * POST /api/checkout
  * Body: {
  *   service, countryCode, providerId, recipient, amount?, bundleId?,
+ *   network?: "mainnet" | "testnet"        (default: mainnet)
  *   paymentMethod?: "wallet" | "circle"   (default: wallet)
- *   orderId?: string                       (reuse a pending order — e.g. switching to Circle)
+ *   orderId?: string                       (reuse a pending order)
  * }
  *
- * Returns a destination URL:
- *  - "wallet" → /pay/[orderId] (EVm wallet USDC payment page)
- *  - "circle" → Circle hosted checkout (when configured)
+ * The network is locked into the order here. Testnet orders are paid with test USDC and fulfilled on Arc Testnet
+ * only, never through a live vendor.
+ * Returns a destination URL for wallet payment or Circle hosted checkout.
  */
 export async function POST(request: Request) {
   try {
@@ -43,22 +53,56 @@ export async function POST(request: Request) {
     const { service, countryCode, providerId, recipient, amount, bundleId } = body;
     const paymentMethod: "wallet" | "circle" = body.paymentMethod === "circle" ? "circle" : "wallet";
     const origin = requestOrigin(request);
+    const requestedNetwork =
+      body.network === undefined ? "mainnet" : parseArcNetwork(body.network);
+    if (!requestedNetwork) {
+      return json(400, { error: "Choose Arc Mainnet or Arc Testnet." });
+    }
+    if (paymentMethod === "circle" && requestedNetwork === "testnet") {
+      return json(400, {
+        error: "Circle checkout is not available for Arc Testnet orders.",
+      });
+    }
 
-    // Fail closed. With no configured receiver there is nowhere safe to send
-    // real USDC, so we refuse to create a payable order at all rather than
-    // falling back to a placeholder address.
-    if (!paymentsEnabled()) {
+    // Fail closed. With no configured receiver for this mode there is
+    // nowhere safe to send USDC, so refuse the order instead of falling
+    // back to a placeholder address.
+    if (!paymentsEnabled(requestedNetwork) || durableStoreRequired()) {
       return json(503, {
         error: "Payments are temporarily unavailable. Please try again shortly.",
       });
     }
-    const receiver = paymentReceiver() as `0x${string}`;
+    const receiver = paymentReceiver(requestedNetwork) as `0x${string}`;
+    const payChain = getUsdcChainByNetwork(requestedNetwork);
 
-    // Reuse an existing pending order when asked (e.g. switching payment method).
+    // Reuse an existing pending order when asked. Its network cannot change:
+    // switching mode means creating a new order, never relabelling this one.
     if (body.orderId) {
       const existing = await getOrder(body.orderId);
       if (existing && existing.status === "pending_payment") {
+        const existingNetwork = orderNetwork(existing);
+        // A pending order created while a route was live must not stay
+        // payable after that route goes dark.
+        if (
+          existingNetwork === "mainnet" &&
+          !canDeliver(existing.service, existing.countryCode) &&
+          (existing.service === "airtime" || strictDelivery())
+        ) {
+          return json(503, {
+            error: "That top-up is temporarily unavailable. No payment was taken. Please try again later.",
+          });
+        }
+        if (body.network !== undefined && existingNetwork !== requestedNetwork) {
+          return json(409, {
+            error: `This order is locked to Arc ${existingNetwork === "testnet" ? "Testnet" : "Mainnet"}. Start a new order to use the other network.`,
+          });
+        }
         if (paymentMethod === "circle") {
+          if (existingNetwork === "testnet") {
+            return json(400, {
+              error: "Circle checkout is not available for Arc Testnet orders.",
+            });
+          }
           if (!isCircleConfigured()) {
             return json(400, { error: "Circle checkout isn't configured on this server." });
           }
@@ -72,9 +116,28 @@ export async function POST(request: Request) {
             return json(502, { error: "The payment provider is unavailable. Please try again shortly." });
           }
           await updateOrder(existing.id, { paymentMethod: "circle" });
-          return json(200, { mode: "circle", checkoutUrl, orderId: existing.id });
+          return json(200, {
+            mode: "circle",
+            checkoutUrl,
+            orderId: existing.id,
+            usdSubtotal: existing.usdSubtotal,
+            fee: existing.fee,
+            usdTotal: existing.usdTotal,
+            network: existingNetwork,
+            chainId: getUsdcChainByNetwork(existingNetwork).chain.id,
+          });
         }
-        return json(200, { mode: "wallet", checkoutUrl: `/pay/${existing.id}`, orderId: existing.id });
+        return json(200, {
+          mode: "wallet",
+          checkoutUrl: `/pay/${existing.id}`,
+          orderId: existing.id,
+          receiver: existing.receiver,
+          usdSubtotal: existing.usdSubtotal,
+          fee: existing.fee,
+          usdTotal: existing.usdTotal,
+          network: existingNetwork,
+          chainId: getUsdcChainByNetwork(existingNetwork).chain.id,
+        });
       }
     }
 
@@ -84,15 +147,15 @@ export async function POST(request: Request) {
       return json(400, { error: "Unknown service." });
     }
 
-    // Fail closed on anything we can't actually deliver.
-    //
-    // Airtime always fails closed: the customer pays real USDC on Arc mainnet,
-    // so if no airtime vendor is configured we must not take the money (the old
-    // behaviour silently credited a fake top-up — harmless on testnet, not now).
-    // Data and electricity fall back to the clearly-labelled simulated pipeline
-    // unless AFRITOP_REQUIRE_REAL_DELIVERY=true is set, in which case they fail
-    // closed too.
-    if (!canDeliver(service as ServiceId, country.code) && (service === "airtime" || strictDelivery())) {
+    // Mainnet fails closed on anything we cannot actually deliver. Airtime
+    // always fails closed there because real USDC is at stake. Testnet is
+    // the opposite by design: every route is available on testnet,
+    // and fulfilment never calls a vendor for it.
+    if (
+      requestedNetwork === "mainnet" &&
+      !canDeliver(service as ServiceId, country.code) &&
+      (service === "airtime" || strictDelivery())
+    ) {
       const what =
         service === "airtime" ? "Airtime top-ups" : service === "data" ? "Data bundles" : "Electricity tokens";
       return json(503, {
@@ -141,7 +204,37 @@ export async function POST(request: Request) {
       }
     }
 
-    recipientFormatted = normalizePhone(country.phonePrefix, recipient);
+    // Phones get international format; meter numbers stay digits-only.
+    // Running a meter through phone normalization corrupts it (prefix
+    // prepended, leading zero stripped) and VTPass then vends to a
+    // wrong meter after the customer has paid.
+    recipientFormatted = normalizeRecipient(service, country.phonePrefix, recipient);
+
+    // Exact-route check: when a vendor is configured but this specific
+    // bundle / DISCO has no mapping, vending would fail after payment.
+    // Refuse now instead of taking USDC for an order we cannot deliver.
+    if (
+      requestedNetwork === "mainnet" &&
+      service === "data" &&
+      bundle &&
+      isReloadlyConfigured() &&
+      !reloadlyBundle(bundle.id)
+    ) {
+      return json(503, {
+        error: "That data bundle is temporarily unavailable. Please try again later.",
+      });
+    }
+    if (
+      requestedNetwork === "mainnet" &&
+      service === "electricity" &&
+      country.code === "NG" &&
+      isVtpassConfigured() &&
+      !vtpassServiceId("electricity", provider.id)
+    ) {
+      return json(503, {
+        error: "That electricity provider is temporarily unavailable. Please try again later.",
+      });
+    }
 
     // Price off live rates only. If we can't source a rate we trust, refuse the
     // order rather than charging from a stale number.
@@ -181,6 +274,8 @@ export async function POST(request: Request) {
       bundleId: bundle?.id,
       paymentMethod: "wallet",
       receiver,
+      network: requestedNetwork,
+      chainId: payChain.chain.id,
     });
 
     // Wallet payments (the default) go to the /pay/[orderId] page.
@@ -190,10 +285,15 @@ export async function POST(request: Request) {
         checkoutUrl: `/pay/${orderId}`,
         orderId,
         receiver,
+        usdSubtotal,
+        fee,
+        usdTotal,
+        network: requestedNetwork,
+        chainId: payChain.chain.id,
       });
     }
 
-    // Circle hosted checkout — only offered when actually configured.
+    // Circle hosted checkout is mainnet-only and only offered when configured.
     if (!isCircleConfigured()) {
       return json(400, { error: "Circle checkout isn't configured on this server." });
     }
@@ -207,7 +307,16 @@ export async function POST(request: Request) {
       return json(502, { error: "The payment provider is unavailable. Please try again shortly." });
     }
     await updateOrder(orderId, { paymentMethod: "circle" });
-    return json(200, { mode: "circle", checkoutUrl, orderId });
+    return json(200, {
+      mode: "circle",
+      checkoutUrl,
+      orderId,
+      usdSubtotal,
+      fee,
+      usdTotal,
+      network: requestedNetwork,
+      chainId: payChain.chain.id,
+    });
   } catch (err) {
     console.error("[checkout] error", err);
     return json(500, { error: "Something went wrong. Please try again." });

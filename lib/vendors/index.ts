@@ -5,7 +5,7 @@
  * wins. Reloadly is the one telco partner (airtime + data, all four countries);
  * VTPass covers Nigerian prepaid electricity. Africa's Talking is still present
  * as a temporary airtime fallback so live airtime doesn't go dark before
- * Reloadly is configured — remove it (and `lib/africastalking.ts`) once Reloadly
+ * Reloadly is configured - remove it (and `lib/africastalking.ts`) once Reloadly
  * credentials are live.
  */
 
@@ -16,7 +16,7 @@ import type { ServiceKind, VendRequest, VendResult, Vendor } from "./types";
 
 export type { ServiceKind, VendRequest, VendResult, Vendor } from "./types";
 
-/** Legacy airtime path — kept as a fallback behind Reloadly. */
+/** Legacy airtime path - kept as a fallback behind Reloadly. */
 const africastalking: Vendor = {
   id: "africastalking",
   name: "Africa's Talking",
@@ -45,21 +45,20 @@ export function resolveVendor(request: VendRequest): Vendor | undefined {
 /**
  * Whether we can deliver (service, country) with real money attached. When this
  * is false the route is either refused or served by the clearly-labelled
- * simulated pipeline — never reported as a real delivery.
+ * simulated pipeline - never reported as a real delivery.
  */
 export function canDeliver(service: ServiceKind, countryCode: string): boolean {
   return VENDORS.some((v) => v.covers(service, countryCode) && v.isConfigured());
 }
 
-/** Any real vending partner configured at all? Drives the coarse UI badge. */
-export function anyVendorConfigured(): boolean {
-  return VENDORS.some((v) => v.isConfigured());
-}
 
 /**
- * When set, a service we can't deliver for real is refused at checkout instead
- * of falling back to simulation. Recommended before scaling real volume.
+ * A service we can't deliver for real is refused at checkout instead of
+ * falling back to simulation. This is ON by default: on Arc mainnet the
+ * simulated pipeline took real, irreversible USDC for top-ups that were
+ * never issued. Set AFRITOP_REQUIRE_REAL_DELIVERY=false only for local
+ * testing of the simulated flow - never in production.
  */
 export function strictDelivery(): boolean {
-  return process.env.AFRITOP_REQUIRE_REAL_DELIVERY === "true";
+  return process.env.AFRITOP_REQUIRE_REAL_DELIVERY !== "false";
 }

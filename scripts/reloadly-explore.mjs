@@ -4,14 +4,14 @@
  * `RELOADLY_BUNDLES`. Read-only: it only GETs operator lists, it never tops up.
  *
  *   1. Create an account at https://www.reloadly.com and copy your API
- *      credentials from the dashboard (Developers → Apps → your app).
+ *      credentials from the dashboard (Developers -> Apps -> your app).
  *   2. Run:
  *
  *        RELOADLY_CLIENT_ID=xxx RELOADLY_CLIENT_SECRET=yyy \
  *          node scripts/reloadly-explore.mjs
  *
  *      Add RELOADLY_ENV=live to query production; otherwise the sandbox is used
- *      (sandbox credentials start with a different prefix — both work here).
+ *      (sandbox credentials start with a different prefix - both work here).
  *
  * Node 18+ required (global fetch).
  */
@@ -25,7 +25,7 @@ const ACCEPT = "application/com.reloadly.topups-v1+json";
 
 const COUNTRIES = ["NG", "GH", "KE", "ZA"];
 
-// catalog network id → regex that matches Reloadly's operator name
+// catalog network id -> regex that matches Reloadly's operator name
 const NETWORKS = {
   NG: { mtn: /^mtn\b/i, glo: /\bglo\b/i, airtel: /airtel/i, "9mobile": /9mobile|etisalat/i },
   GH: { "mtn-gh": /^mtn\b/i, telecel: /telecel|vodafone/i, airteltigo: /airteltigo|airtel\s*tigo|^tigo\b/i },
@@ -33,7 +33,7 @@ const NETWORKS = {
   ZA: { vodacom: /vodacom/i, "mtn-za": /^mtn\b/i, cellc: /cell\s*c/i, "telkom-za": /telkom/i },
 };
 
-// catalog bundle ids → { country, network, size } for data-bundle suggestions
+// catalog bundle ids -> { country, network, size } for data-bundle suggestions
 const BUNDLES = {
   "ng-mtn-500mb": ["NG", "mtn", "500MB"], "ng-mtn-1gb": ["NG", "mtn", "1GB"],
   "ng-mtn-2gb": ["NG", "mtn", "2GB"], "ng-mtn-5gb": ["NG", "mtn", "5GB"],
@@ -97,7 +97,7 @@ async function allOperators(token) {
   return out;
 }
 
-/** amount → description, tolerant of object or array shapes. */
+/** amount -> description, tolerant of object or array shapes. */
 function descriptions(amounts, map) {
   const byAmount = {};
   if (Array.isArray(amounts)) for (const a of amounts) byAmount[a] = undefined;
@@ -120,30 +120,30 @@ async function main() {
 
   const forCountry = (cc) => ops.filter((o) => o?.country?.isoName === cc);
 
-  // ── Airtime operator ids ─────────────────────────────────────────────
+  //  Airtime operator ids
   const operatorIds = {};
-  console.log("── Airtime operators (RELOADLY_OPERATOR_IDS) ──");
+  console.log(" Airtime operators (RELOADLY_OPERATOR_IDS) ");
   for (const cc of COUNTRIES) {
     const list = forCountry(cc).filter((o) => !o.data && !o.bundle);
     for (const [netId, re] of Object.entries(NETWORKS[cc])) {
       const hit = list.find((o) => re.test(o.name || ""));
       if (hit) {
         operatorIds[`${cc}:${netId}`] = hit.operatorId;
-        console.log(`  ${cc}:${netId.padEnd(11)} → ${hit.operatorId}  (${hit.name})`);
+        console.log(`  ${cc}:${netId.padEnd(11)} -> ${hit.operatorId}  (${hit.name})`);
       } else {
-        console.log(`  ${cc}:${netId.padEnd(11)} → NOT FOUND — pick from the list below`);
+        console.log(`  ${cc}:${netId.padEnd(11)} -> NOT FOUND - pick from the list below`);
       }
     }
   }
 
-  // ── Data bundle operators ────────────────────────────────────────────
+  //  Data bundle operators
   const bundles = {};
-  console.log("\n── Data bundles (RELOADLY_BUNDLES) ──");
+  console.log("\n Data bundles (RELOADLY_BUNDLES) ");
   for (const [bundleId, [cc, netId, size]] of Object.entries(BUNDLES)) {
     const re = NETWORKS[cc][netId];
     const candidate = forCountry(cc).find((o) => (o.data || o.bundle) && re.test(o.name || ""));
     if (!candidate) {
-      console.log(`  ${bundleId.padEnd(16)} → no data operator for ${cc}:${netId}`);
+      console.log(`  ${bundleId.padEnd(16)} -> no data operator for ${cc}:${netId}`);
       continue;
     }
     const amounts = candidate.localFixedAmounts || candidate.fixedAmounts || [];
@@ -155,16 +155,16 @@ async function main() {
     const entry = regex ? Object.entries(desc).find(([, label]) => label && regex.test(String(label))) : undefined;
     if (entry) {
       bundles[bundleId] = { operatorId: candidate.operatorId, amount: Number(entry[0]) };
-      console.log(`  ${bundleId.padEnd(16)} → operatorId ${candidate.operatorId}, amount ${entry[0]}  (${entry[1]})`);
+      console.log(`  ${bundleId.padEnd(16)} -> operatorId ${candidate.operatorId}, amount ${entry[0]}  (${entry[1]})`);
     } else {
-      console.log(`  ${bundleId.padEnd(16)} → REVIEW: ${candidate.name} has these local amounts:`);
+      console.log(`  ${bundleId.padEnd(16)} -> REVIEW: ${candidate.name} has these local amounts:`);
       for (const [amount, label] of Object.entries(desc).slice(0, 12)) {
         console.log(`        ${amount}  ${label ?? ""}`);
       }
     }
   }
 
-  console.log("\n── Paste into Vercel (Environment Variables) ──\n");
+  console.log("\n Paste into Vercel (Environment Variables) \n");
   console.log(`RELOADLY_OPERATOR_IDS=${JSON.stringify(operatorIds)}`);
   console.log(`RELOADLY_BUNDLES=${JSON.stringify(bundles)}`);
   console.log("\nReview anything marked REVIEW/NOT FOUND. Then set RELOADLY_ENV=live.\n");

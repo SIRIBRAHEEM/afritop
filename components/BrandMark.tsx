@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  *
  * Renders the brand's logo image inside a clean white circular badge; if the
  * image fails to load (offline, blocked CDN, retired URL) it falls back to the
- * brand-colored initial avatar — so the UI never shows a broken image.
+ * brand-colored initial avatar - so the UI never shows a broken image.
  */
 export function BrandMark({
   logo,
@@ -50,8 +50,10 @@ export function BrandMark({
 
   return (
     <span
-      className={cn("grid shrink-0 place-items-center font-extrabold text-ink-950", className)}
-      style={{ backgroundColor: color, width: size, height: size, fontSize: size * 0.36 }}
+      className={cn("grid shrink-0 place-items-center font-extrabold", className)}
+      // Fixed dark text (not a theme token): in dark mode ink-950 flips to
+      // white, which fails contrast on bright brand colours like MTN yellow.
+      style={{ backgroundColor: color, color: "#0a0a0a", width: size, height: size, fontSize: size * 0.36 }}
     >
       {short.charAt(0)}
     </span>

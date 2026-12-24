@@ -1,5 +1,5 @@
 /**
- * Reloadly — airtime + data bundles, across every country we serve.
+ * Reloadly - airtime + data bundles, across every country we serve.
  *
  * One integration covers Nigeria, Ghana, Kenya and South Africa, which is why
  * this is the primary partner for airtime and data. Reloadly is self-serve:
@@ -10,7 +10,7 @@
  *   Sandbox API   https://topups-sandbox.reloadly.com
  *
  * Set `RELOADLY_ENV=live` for production. Anything else uses the sandbox, which
- * issues *fake* top-ups — so it must never be the production setting.
+ * issues *fake* top-ups - so it must never be the production setting.
  *
  * Data bundles are sold through the same `/topups` call using a bundle
  * operator id (see `RELOADLY_BUNDLES` in `lib/vendors/codes.ts`).
@@ -32,7 +32,12 @@ export function reloadlyBaseUrl(): string {
 }
 
 export function isReloadlyConfigured(): boolean {
-  return Boolean(process.env.RELOADLY_CLIENT_ID && process.env.RELOADLY_CLIENT_SECRET);
+  if (!process.env.RELOADLY_CLIENT_ID || !process.env.RELOADLY_CLIENT_SECRET) return false;
+  // Fail closed in production: sandbox credentials issue FAKE top-ups, so
+  // they must never count as a live delivery path for real USDC orders.
+  // Sandbox stays available for local development only.
+  if (process.env.NODE_ENV === "production" && process.env.RELOADLY_ENV !== "live") return false;
+  return true;
 }
 
 let tokenCache: { token: string; expiresAt: number } | null = null;
@@ -119,15 +124,18 @@ async function topUp(request: VendRequest, operatorId: number, amount: number): 
 
   const status = String(data?.status ?? "").toUpperCase();
   const ref = data?.transactionId != null ? String(data.transactionId) : undefined;
-  // SUCCESSFUL is final. PROCESSING means Reloadly accepted the top-up and is
-  // settling it; the customer's credit lands shortly, so we surface it as
-  // delivered but keep the reference for support.
-  const delivered = status === "SUCCESSFUL" || status === "PROCESSING";
+  // Only SUCCESSFUL is final. PROCESSING means Reloadly accepted the top-up
+  // and is settling it - it can still fail, so the order stays in the
+  // non-terminal "processing" state with the reference kept for support.
+  const delivered = status === "SUCCESSFUL";
+  const processing = status === "PROCESSING";
   return {
     delivered,
+    processing,
     ref,
     token: pinToToken(data?.pinDetail),
-    message: delivered ? undefined : `Reloadly reported "${status || "unknown"}"`,
+    message:
+      delivered || processing ? undefined : `Reloadly reported "${status || "unknown"}"`,
   };
 }
 

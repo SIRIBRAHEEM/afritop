@@ -10,16 +10,16 @@ const STORE_KEY = "afritop-wa-pos";
 const EDGE = 12; // min distance from viewport edges
 const DRAG_THRESHOLD = 8; // px of movement before a touch counts as a drag
 
-const GRADIENT = "linear-gradient(135deg, #3ce07b 0%, #25d366 48%, #0f9d5f 100%)";
-const GLOW = "0 10px 28px -8px rgba(10,10,10,0.55), 0 0 20px -6px rgba(37,211,102,0.65)";
-const GLOW_DRAG = "0 16px 38px -10px rgba(10,10,10,0.6), 0 0 30px -4px rgba(37,211,102,0.85)";
+const GREEN = "#25d366";
+const SHADOW = "4px 4px 0 0 rgba(10,10,10,1)";
+const SHADOW_DRAG = "6px 6px 0 0 rgba(10,10,10,1)";
 
 interface Pos {
   x: number;
   y: number;
 }
 
-// The FAB is size-12 on phones and size-14 from sm up; clamping must use the
+// The button is size-12 on phones and size-[52px] from sm up; clamping must use the
 // actual rendered size so the button can never be pushed off-screen.
 function clamp(p: Pos, size: number): Pos {
   return {
@@ -29,16 +29,16 @@ function clamp(p: Pos, size: number): Pos {
 }
 
 /**
- * Floating WhatsApp support button — now draggable anywhere on the page.
+ * Floating WhatsApp support button, draggable anywhere on the page.
  * Position is remembered per device (localStorage) and clamped on resize.
- * Premium green-gradient FAB with a soft glow, inset highlight ring, gentle
- * availability ping and a hover label. Tap = open WhatsApp chat; drag = move.
+ * Flat WhatsApp green with the same 2px border and hard shadow as the rest
+ * of the site, plus a hover label. Tap = open WhatsApp chat; drag = move.
  */
 export function WhatsAppButton() {
   const [pos, setPos] = React.useState<Pos | null>(null);
   const [dragging, setDragging] = React.useState(false);
   const btnRef = React.useRef<HTMLAnchorElement | null>(null);
-  const sizeRef = React.useRef(56);
+  const sizeRef = React.useRef(52);
   const gesture = React.useRef<{
     moved: boolean;
     startX: number;
@@ -70,7 +70,7 @@ export function WhatsAppButton() {
         if (typeof p.x === "number" && typeof p.y === "number") saved = clamp(p, readSize());
       }
     } catch {
-      /* private mode / corrupt value — keep the default corner */
+      /* private mode / corrupt value - keep the default corner */
     }
     const t = window.setTimeout(() => {
       if (saved) setPos(saved);
@@ -85,7 +85,7 @@ export function WhatsAppButton() {
 
   const onPointerDown = (e: React.PointerEvent<HTMLAnchorElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    // Size captured once here — re-reading the rect on every pointermove would
+    // Size captured once here - re-reading the rect on every pointermove would
     // force a layout pass each frame and jank the drag on low-end phones.
     gesture.current = {
       moved: false,
@@ -146,28 +146,28 @@ export function WhatsAppButton() {
       }}
       aria-label="Chat with Afritop support on WhatsApp"
       className={cn(
-        "group fixed z-[60] grid size-12 select-none place-items-center rounded-full border-2 border-ink-950 touch-none sm:size-14",
+        "group fixed z-[60] grid size-12 select-none place-items-center rounded-2xl border-2 border-ink-950 touch-none sm:size-[52px]",
+        // Default corner sits above the mobile sticky pay bar on /buy.
+        !pos && "bottom-24 right-4 sm:bottom-5 sm:right-5",
         "transition-[transform,box-shadow] duration-200 ease-out motion-reduce:transition-none",
-        dragging ? "cursor-grabbing scale-110" : "cursor-grab group-hover:-translate-y-0.5 group-hover:scale-105",
+        dragging ? "cursor-grabbing" : "cursor-grab group-hover:-translate-x-0.5 group-hover:-translate-y-0.5",
       )}
       style={
         pos
-          ? { left: pos.x, top: pos.y, background: GRADIENT, boxShadow: dragging ? GLOW_DRAG : GLOW }
-          : { bottom: 20, right: 20, background: GRADIENT, boxShadow: dragging ? GLOW_DRAG : GLOW }
+          ? { left: pos.x, top: pos.y, background: GREEN, boxShadow: dragging ? SHADOW_DRAG : SHADOW }
+          : { background: GREEN, boxShadow: dragging ? SHADOW_DRAG : SHADOW }
       }
     >
-      {/* Availability ping */}
+      {/* Online dot */}
       <span
-        className="pointer-events-none absolute inset-0 animate-ping rounded-full bg-white/25 motion-reduce:animate-none"
+        className="pointer-events-none absolute -right-1 -top-1 size-3 rounded-full border-2 border-ink-950 bg-sun-300"
         aria-hidden="true"
       />
-      {/* Inset highlight for a crisp, premium edge */}
-      <span className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-white/30" aria-hidden="true" />
 
       {/* Official WhatsApp glyph */}
       <svg
         viewBox="0 0 24 24"
-        className="relative size-6 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)] sm:size-7"
+        className="relative size-6 text-white sm:size-[26px]"
         fill="currentColor"
         aria-hidden="true"
       >
@@ -177,7 +177,7 @@ export function WhatsAppButton() {
       {/* Hover label */}
       <span
         className={cn(
-          "pointer-events-none absolute right-full mr-3 hidden whitespace-nowrap rounded-full border-2 border-ink-950 bg-paper px-3.5 py-1.5 text-xs font-semibold text-ink-950 opacity-0 shadow-[0_8px_20px_-8px_rgba(10,10,10,0.5)] transition-opacity duration-200 group-hover:opacity-100 sm:block",
+          "pointer-events-none absolute right-full mr-3 hidden whitespace-nowrap border-2 border-ink-950 bg-paper px-3 py-1.5 text-xs font-bold text-ink-950 opacity-0 shadow-hard-sm transition-opacity duration-200 group-hover:opacity-100 sm:block",
           dragging && "invisible",
         )}
       >

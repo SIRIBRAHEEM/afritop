@@ -7,7 +7,13 @@ import { formatLocal, formatUsd } from "@/lib/fx";
 import { StatusChip } from "@/components/StatusChip";
 import { BrandMark } from "@/components/BrandMark";
 import { WalletLogin } from "@/components/WalletLogin";
-import { subscribeReceipts, getReceiptsSnapshot, type ReceiptEntry } from "@/lib/receipt-journal";
+import {
+  subscribeReceipts,
+  getReceiptsSnapshot,
+  orderToEntry,
+  saveReceipt,
+  type ReceiptEntry,
+} from "@/lib/receipt-journal";
 import {
   ensureSessionLoaded,
   getSessionSnapshot,
@@ -15,6 +21,7 @@ import {
   subscribeSession,
 } from "@/lib/wallet-session";
 import { getCountry } from "@/lib/catalog";
+import { orderNetwork, type ArcNetwork } from "@/lib/chains";
 
 interface TxRow {
   id: string;
@@ -30,6 +37,8 @@ interface TxRow {
   amountLocal: number;
   currency: string;
   usdTotal: number;
+  network: ArcNetwork;
+  simulated?: boolean;
   source: "cloud" | "device";
 }
 
@@ -48,6 +57,8 @@ function toRow(o: Order | ReceiptEntry, source: "cloud" | "device"): TxRow {
     amountLocal: o.amountLocal,
     currency: o.currency,
     usdTotal: o.usdTotal,
+    network: orderNetwork(o),
+    simulated: o.simulated,
     source,
   };
 }
@@ -69,12 +80,25 @@ function shortAddress(address: string): string {
   return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
+/**
+ * Mask phone numbers / meter numbers in the list (last 4 digits only).
+ * The full number stays on the receipt page, one tap away. The journal
+ * lives on this device only, but a shared screen should not show full
+ * numbers at a glance.
+ */
+function maskRecipient(recipient: string): string {
+  if (recipient.length <= 4) return recipient;
+  return `•••• ${recipient.slice(-4)}`;
+}
+
+const TERMINAL = new Set(["delivered", "failed", "cancelled"]);
+
 export default function TransactionsPage() {
   const session = useSyncExternalStore(subscribeSession, getSessionSnapshot, () => LOADING_SESSION);
   const [serverOrders, setServerOrders] = useState<Order[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
-  // Local receipt journal — survives even if the server store is reset.
+  // Local receipt journal - survives even if the server store is reset.
   const journal = useSyncExternalStore(subscribeReceipts, getReceiptsSnapshot, () => null);
 
   useEffect(() => {
@@ -87,13 +111,17 @@ export default function TransactionsPage() {
     (async () => {
       try {
         const res = await fetch("/api/transactions");
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error ?? "request failed");
         if (!ignore) {
-          setServerOrders(data.orders ?? []);
+          setServerOrders(Array.isArray(data.orders) ? data.orders : []);
           setError(null);
         }
       } catch {
-        if (!ignore) setError("Couldn't load your cloud transactions. Please refresh.");
+        if (!ignore) {
+          setServerOrders([]);
+          setError("Couldn't load your cloud transactions. Receipts saved on this device are shown below. Tap Refresh to try again.");
+        }
       }
     })();
     return () => {
@@ -101,10 +129,37 @@ export default function TransactionsPage() {
     };
   }, [session, reload]);
 
+  // Reconcile the device journal against the server for unfinished
+  // orders, so the list and the receipt can never disagree on status.
+  useEffect(() => {
+    if (!journal?.length) return;
+    const pending = journal.filter((j) => !TERMINAL.has(j.status)).slice(0, 10);
+    if (!pending.length) return;
+    let ignore = false;
+    (async () => {
+      for (const entry of pending) {
+        try {
+          const res = await fetch(`/api/orders/${entry.id}`);
+          const data = await res.json().catch(() => ({}));
+          if (!ignore && data?.order && data.order.status !== entry.status) {
+            saveReceipt(orderToEntry(data.order));
+          }
+        } catch {
+          // offline or ephemeral store - leave the journal as is
+        }
+      }
+    })();
+    return () => {
+      ignore = true;
+    };
+    // Run once per journal load, not on every journal write.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [journal === null]);
+
   const signedIn = session.status === "signedIn";
 
   // Cloud (server) orders + local receipt journal (deduped, newest first).
-  // When signed out there are no cloud orders — journal only.
+  // When signed out there are no cloud orders - journal only.
   const rows = useMemo<TxRow[]>(() => {
     const server = (signedIn ? (serverOrders ?? []) : []).map((o) => toRow(o, "cloud"));
     const seen = new Set(server.map((r) => r.id));
@@ -174,16 +229,17 @@ export default function TransactionsPage() {
         ) : null}
 
         {error && (
-          <div className="mt-6 border-2 border-ink-950 bg-red-50 px-4 py-3 text-sm font-bold text-red-600 shadow-hard-sm dark:bg-red-500/15 dark:text-red-400">
+          <div role="alert" className="mt-6 border-2 border-ink-950 bg-red-50 px-4 py-3 text-sm font-bold text-red-600 shadow-hard-sm dark:bg-red-500/15 dark:text-red-400">
             {error}
           </div>
         )}
 
         {session.status === "loading" || (signedIn && serverOrders === null) ? (
-          <div className="mt-12 flex justify-center py-16">
+          <div className="mt-12 flex flex-col items-center gap-3 py-16" aria-busy="true">
             <svg viewBox="0 0 24 24" className="size-8 animate-spin text-brand-500" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
               <path d="M12 2a10 10 0 0 1 10 10" />
             </svg>
+            <p className="text-sm font-semibold text-ink-500">Loading transactions…</p>
           </div>
         ) : rows.length === 0 ? (
           <div className="glass mt-12 px-6 py-20 text-center">
@@ -243,6 +299,15 @@ export default function TransactionsPage() {
                             >
                               {o.source === "cloud" ? "Cloud" : "Device"}
                             </span>
+                            <span
+                              className={
+                                o.network === "testnet"
+                                  ? "border-2 border-ink-950 bg-sun-300 px-2 py-0.5 text-[11px] font-extrabold text-night shadow-hard-sm"
+                                  : "border-2 border-ink-950 bg-emerald-700 px-2 py-0.5 text-[11px] font-extrabold text-white shadow-hard-sm"
+                              }
+                            >
+                              {o.network === "testnet" ? "Arc Testnet" : "Arc Mainnet"}
+                            </span>
                           </div>
                           <p className="mt-0.5 text-xs text-ink-400">
                             {new Date(o.createdAt).toLocaleString()}
@@ -255,7 +320,7 @@ export default function TransactionsPage() {
                           <span className="flex items-center gap-2 font-semibold text-ink-700">
                             <BrandMark logo={mark.logo} name={mark.name} short={o.providerShort} color={mark.color} size={24} />
                             {o.providerShort}
-                            <span className="font-mono text-xs text-ink-400">{o.recipient}</span>
+                            <span className="font-mono text-xs text-ink-400">{maskRecipient(o.recipient)}</span>
                           </span>
                           {o.bundle && (
                             <p className="mt-0.5 text-xs text-ink-400">{o.bundle.size} · {o.bundle.validity}</p>
@@ -268,7 +333,7 @@ export default function TransactionsPage() {
                           {formatUsd(o.usdTotal)}
                         </td>
                         <td className="px-6 py-4">
-                          <StatusChip status={o.status} />
+                          <StatusChip status={o.status} simulated={o.simulated} testnet={o.network === "testnet"} />
                         </td>
                       </tr>
                     );
@@ -299,8 +364,17 @@ export default function TransactionsPage() {
                         >
                           {o.source === "cloud" ? "Cloud" : "Device"}
                         </span>
+                        <span
+                          className={
+                            o.network === "testnet"
+                              ? "border-2 border-ink-950 bg-sun-300 px-2 py-0.5 text-[11px] font-extrabold text-night shadow-hard-sm"
+                              : "border-2 border-ink-950 bg-emerald-700 px-2 py-0.5 text-[11px] font-extrabold text-white shadow-hard-sm"
+                          }
+                        >
+                          {o.network === "testnet" ? "Testnet" : "Mainnet"}
+                        </span>
                       </span>
-                      <StatusChip status={o.status} />
+                      <StatusChip status={o.status} simulated={o.simulated} testnet={o.network === "testnet"} />
                     </div>
                     <div className="mt-3 flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
@@ -309,7 +383,7 @@ export default function TransactionsPage() {
                           <p className="capitalize text-sm font-extrabold text-ink-900">
                             {o.service} · {o.providerShort}
                           </p>
-                          <p className="mt-0.5 font-mono text-xs text-ink-400">{o.recipient}</p>
+                          <p className="mt-0.5 font-mono text-xs text-ink-400">{maskRecipient(o.recipient)}</p>
                           {o.bundle && (
                             <p className="mt-0.5 text-xs text-ink-400">{o.bundle.size} · {o.bundle.validity}</p>
                           )}
@@ -319,7 +393,9 @@ export default function TransactionsPage() {
                         <p className="font-mono text-sm font-extrabold text-ink-900">
                           {formatLocal(o.amountLocal, o.currency)}
                         </p>
-                        <p className="font-mono text-xs font-semibold text-brand-700">{formatUsd(o.usdTotal)} USDC</p>
+                        <p className="font-mono text-xs font-semibold text-brand-700">
+                          {formatUsd(o.usdTotal)} {o.network === "testnet" ? "test USDC" : "USDC"}
+                        </p>
                       </div>
                     </div>
                     <p className="mt-3 pt-2.5 text-xs text-ink-400">

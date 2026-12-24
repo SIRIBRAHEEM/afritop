@@ -18,7 +18,7 @@ export const QUOTE_CURRENCIES = ["NGN", "GHS", "KES", "ZAR"] as const;
 export type QuoteCurrency = (typeof QUOTE_CURRENCIES)[number];
 
 /**
- * Mid-market rate (local units per USD) → the rate we actually charge at.
+ * Mid-market rate (local units per USD) -> the rate we actually charge at.
  *
  * A *higher* local-per-USD rate means *fewer* USD per unit of face value, which
  * is the direction that puts the margin on our side.
@@ -33,10 +33,10 @@ export function platformFee(usdSubtotal: number): number {
 }
 
 /**
- * Local face value → USD, at the live rate plus our spread.
+ * Local face value -> USD, at the live rate plus our spread.
  *
  * Returns `null` when we have no usable rate for that currency. Callers must
- * treat that as "refuse to quote" rather than substituting a default — pricing
+ * treat that as "refuse to quote" rather than substituting a default - pricing
  * real money off an invented rate is how you sell at a loss without noticing.
  */
 export function toUsd(

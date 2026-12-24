@@ -4,6 +4,7 @@ import "./globals.css";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
+import { NetworkModeProvider, TestnetBanner } from "@/components/NetworkMode";
 
 // Premium type stack: Inter for body/nav/buttons, Space Grotesk for
 // headlines (geometric, confident, fintech-grade), Space Mono reserved
@@ -81,10 +82,10 @@ export default function RootLayout({
     >
       <head>
         {/* Apply the saved theme before paint so there's no flash.
-         * Dark-first (like afrifleet): dark is the default look — the
+         * Dark-first (like afrifleet): dark is the default look - the
          * bright-yellow light mode is the opt-in via the toggle. */}
         <link rel="icon" href="/logo.svg" type="image/svg+xml" />
-        {/* iOS ignores SVG touch icons — point at the static PNG mark. */}
+        {/* iOS ignores SVG touch icons - point at the static PNG mark. */}
         <link rel="apple-touch-icon" href="/icon.png" />
         <script
           dangerouslySetInnerHTML={{
@@ -93,10 +94,13 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col">
-        <Navbar />
-        <main className="flex-1 flex flex-col">{children}</main>
-        <Footer />
-        <WhatsAppButton />
+        <NetworkModeProvider>
+          <Navbar />
+          <TestnetBanner />
+          <main className="flex-1 flex flex-col">{children}</main>
+          <Footer />
+          <WhatsAppButton />
+        </NetworkModeProvider>
       </body>
     </html>
   );

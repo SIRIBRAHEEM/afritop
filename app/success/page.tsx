@@ -16,12 +16,12 @@ export default async function SuccessPage({
   const order = orderId ? await getOrder(orderId) : undefined;
 
   if (!order) {
-    // Server store may be empty (ephemeral on serverless) — the client receipt
+    // Server store may be empty (ephemeral on serverless) - the client receipt
     // journal can still render the full receipt.
     return <ReceiptFallback orderId={orderId ?? ""} />;
   }
 
-  if (order.status === "pending_payment" || order.status === "paid") {
+  if (order.status === "pending_payment" || order.status === "paid" || order.status === "processing") {
     return <PollOrder orderId={order.id} />;
   }
 

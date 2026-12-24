@@ -4,7 +4,7 @@
  * Read-only: it only GETs the service list, it never vends.
  *
  *   1. Create an account at https://vtpass.com, then copy your keys from the
- *      dashboard (API Keys). You need the API key and the PUBLIC key — GET
+ *      dashboard (API Keys). You need the API key and the PUBLIC key - GET
  *      requests are authenticated with those two.
  *   2. Run:
  *
@@ -21,7 +21,7 @@ const BASE =
     ? "https://vtpass.com/api"
     : "https://sandbox.vtpass.com/api";
 
-// catalog distributor id → regex that matches VTPass's DISCO service name
+// catalog distributor id -> regex that matches VTPass's DISCO service name
 const DISCOS = {
   ikeja: /ikeja/i,
   eko: /\beko\b/i,
@@ -61,22 +61,22 @@ async function main() {
     process.exit(1);
   }
 
-  console.log("── Electricity services available on this account ──");
+  console.log(" Electricity services available on this account ");
   for (const s of services) console.log(`  ${String(s.serviceID).padEnd(22)} ${s.name}`);
 
   const mapping = {};
-  console.log("\n── Suggested VTPASS_SERVICE_IDS ──");
+  console.log("\n Suggested VTPASS_SERVICE_IDS ");
   for (const [distId, re] of Object.entries(DISCOS)) {
     const hit = services.find((s) => re.test(s.name || "") || re.test(s.serviceID || ""));
     if (hit) {
       mapping[`electricity:${distId}`] = hit.serviceID;
-      console.log(`  electricity:${distId.padEnd(9)} → ${hit.serviceID}  (${hit.name})`);
+      console.log(`  electricity:${distId.padEnd(9)} -> ${hit.serviceID}  (${hit.name})`);
     } else {
-      console.log(`  electricity:${distId.padEnd(9)} → not offered (your catalog may still list it)`);
+      console.log(`  electricity:${distId.padEnd(9)} -> not offered (your catalog may still list it)`);
     }
   }
 
-  console.log("\n── Paste into Vercel (Environment Variables) ──\n");
+  console.log("\n Paste into Vercel (Environment Variables) \n");
   console.log(`VTPASS_SERVICE_IDS=${JSON.stringify(mapping)}`);
   console.log("\nRemember: fund the VTPass wallet, or vending fails. Set VTPASS_ENV=live.\n");
 }

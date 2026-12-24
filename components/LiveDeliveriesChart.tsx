@@ -31,14 +31,14 @@ function ease(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-/** Map daily counts (oldest → newest) to y coordinates, scaled to the chart. */
+/** Map daily counts (oldest -> newest) to y coordinates, scaled to the chart. */
 function toY(buckets: number[]): number[] {
   const max = Math.max(...buckets, 1);
   return buckets.map((v) => H - PAD - (v / max) * (H - PAD * 2));
 }
 
 /**
- * Live "Deliveries this week" chart for the hero — driven by REAL on-site
+ * Live "Deliveries this week" chart for the hero - driven by REAL on-site
  * transactions. Polls /api/stats every 15s, morphs the line to the latest
  * daily buckets and tweens the counter.
  *
@@ -54,6 +54,7 @@ export function LiveDeliveriesChart() {
   const [live, setLive] = React.useState(0);
   const [labels, setLabels] = React.useState<string[]>(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
   const [loaded, setLoaded] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
 
   const shown = React.useRef<number[]>([]);
   const totalRef = React.useRef(0);
@@ -134,16 +135,24 @@ export function LiveDeliveriesChart() {
       const raw = localStorage.getItem(CACHE_KEY);
       if (raw) {
         const p = JSON.parse(raw) as DeliveryStats;
-        if (Array.isArray(p.buckets) && p.buckets.length === 7 && typeof p.weekTotal === "number") {
+        const age = Date.now() - Date.parse(p.updatedAt ?? "");
+        if (
+          Array.isArray(p.buckets) &&
+          p.buckets.length === 7 &&
+          typeof p.weekTotal === "number" &&
+          Number.isFinite(age) &&
+          age >= 0 &&
+          age < 60 * 60 * 1000
+        ) {
           cached = p;
         }
       }
     } catch {
-      /* private mode / corrupt value — start fresh */
+      /* private mode / corrupt value - start fresh */
     }
     const restore = window.setTimeout(() => {
       if (!alive || !cached) return;
-      drawn.current = true; // skip the draw-in — show data immediately
+      drawn.current = true; // skip the draw-in - show data immediately
       const next = toY(cached.buckets);
       shown.current = next;
       setYs(next);
@@ -157,9 +166,13 @@ export function LiveDeliveriesChart() {
     const load = async () => {
       try {
         const res = await fetch("/api/stats", { cache: "no-store" });
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (alive) setFailed(true);
+          return;
+        }
         const stats = (await res.json()) as DeliveryStats;
         if (!alive) return;
+        setFailed(false);
         setLoaded(true);
         applyStats(stats);
         try {
@@ -168,7 +181,8 @@ export function LiveDeliveriesChart() {
           /* private mode */
         }
       } catch {
-        // Network blip — keep the last known data, never crash the chart.
+        // Network blip - keep the last known data, never crash the chart.
+        if (alive) setFailed(true);
       }
     };
 
@@ -212,7 +226,7 @@ export function LiveDeliveriesChart() {
             <span className="absolute inline-flex size-full animate-ping rounded-full bg-lime-400 opacity-60 motion-reduce:animate-none" />
             <span className="relative inline-flex size-2 rounded-full bg-lime-400" />
           </span>
-          live
+          {failed && loaded ? "last known" : "live"}
         </span>
       </div>
 
@@ -238,7 +252,7 @@ export function LiveDeliveriesChart() {
           />
         ))}
         {isEmpty ? (
-          /* No real deliveries yet — a quiet dashed baseline, gently breathing. */
+          /* No real deliveries yet - a quiet dashed baseline, gently breathing. */
           <line
             x1={PAD}
             x2={W - PAD}
@@ -265,7 +279,7 @@ export function LiveDeliveriesChart() {
                 strokeLinecap="round"
               />
             )}
-            {/* Live end dot — soft ping + crisp core */}
+            {/* Live end dot - soft ping + crisp core */}
             {ys.length > 0 && (
               <>
                 <circle
@@ -298,6 +312,13 @@ export function LiveDeliveriesChart() {
         </p>
       )}
 
+      {/* Error state - distinct from "no deliveries yet" */}
+      {failed && !loaded && (
+        <p className="mt-2 text-center font-mono text-[11px] font-bold text-ink-400" role="status">
+          Live stats unavailable right now
+        </p>
+      )}
+
       {/* Live count */}
       <div className="mt-3 flex items-end justify-between">
         <div>
@@ -318,7 +339,7 @@ export function LiveDeliveriesChart() {
         </span>
       </div>
 
-      {/* Day labels — real weekday names for the 7 rolling days */}
+      {/* Day labels - real weekday names for the 7 rolling days */}
       <div className="mt-2 flex items-center justify-between font-mono text-[11px] font-bold text-ink-500">
         {labels.map((l) => (
           <span key={l}>{l}</span>

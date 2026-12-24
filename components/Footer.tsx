@@ -5,9 +5,9 @@ const COLUMNS: { title: string; links: { label: string; href: string; external?:
   {
     title: "Services",
     links: [
-      { label: "Buy airtime", href: "/buy" },
-      { label: "Data bundles", href: "/buy" },
-      { label: "Electricity tokens", href: "/buy" },
+      { label: "Buy airtime", href: "/buy?service=airtime" },
+      { label: "Data bundles", href: "/buy?service=data" },
+      { label: "Electricity tokens", href: "/buy?service=electricity" },
       { label: "Transactions", href: "/transactions" },
     ],
   },
@@ -26,7 +26,9 @@ const COLUMNS: { title: string; links: { label: string; href: string; external?:
       { label: "Documentation", href: "/docs" },
       { label: "Arc docs", href: "https://docs.arc.io/", external: true },
       { label: "Circle docs", href: "https://developers.circle.com/", external: true },
-      { label: "ArcScan explorer", href: "https://explorer.arc.io/", external: true },
+      { label: "Arc Mainnet explorer", href: "https://explorer.arc.io/", external: true },
+      { label: "Arc Testnet explorer", href: "https://explorer.testnet.arc.io/", external: true },
+      { label: "Get test USDC", href: "https://faucet.circle.com", external: true },
     ],
   },
   {
@@ -45,15 +47,15 @@ export function Footer() {
         <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_1fr]">
           <div className="max-w-xs">
             <Logo light />
-            <p className="mt-4 text-sm leading-relaxed text-white/55">
+            <p className="mt-4 text-sm leading-relaxed text-white/70">
               Airtime, data and prepaid electricity for Nigeria, Ghana, Kenya and
-              South Africa, paid in USDC and delivered in seconds.
+              South Africa, paid in USDC on Arc.
             </p>
             <div className="mt-5 flex items-center gap-2 border-2 border-ink-950 bg-white/10 px-3.5 py-2.5 text-xs text-white/70">
               <svg viewBox="0 0 24 24" className="size-4 text-white" fill="currentColor" aria-hidden="true">
                 <path d="M12 2a5 5 0 0 0-5 5v2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 7h6v2H9V9Zm3-5a3 3 0 0 1 3 3v2H9V7a3 3 0 0 1 3-3Z" />
               </svg>
-              Payments secured by <span className="font-semibold text-white/85">Circle · USDC</span>
+              Payments in <span className="font-semibold text-white/85">USDC on Arc</span>
             </div>
           </div>
 
@@ -68,7 +70,7 @@ export function Footer() {
                         href={link.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sm text-white/55 transition-colors hover:text-sun-300"
+                        className="inline-flex items-center gap-1.5 text-sm text-white/70 transition-colors hover:text-sun-300"
                       >
                         {link.label}
                         <svg viewBox="0 0 24 24" className="size-3" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -78,7 +80,7 @@ export function Footer() {
                     ) : (
                       <Link
                         href={link.href}
-                        className="text-sm text-white/55 transition-colors hover:text-sun-300"
+                        className="text-sm text-white/70 transition-colors hover:text-sun-300"
                       >
                         {link.label}
                       </Link>
@@ -90,20 +92,11 @@ export function Footer() {
           ))}
         </div>
 
-        <div className="mt-12 flex flex-col items-center justify-between gap-4 pt-8 text-xs text-white/40 sm:flex-row">
+        <div className="mt-12 flex flex-col items-center justify-between gap-4 pt-8 text-xs text-white/60 sm:flex-row">
           <p>© {new Date().getFullYear()} Afritop. All rights reserved.</p>
           <p className="text-center sm:text-right">
-            Airtime via{" "}
-            <a
-              href="https://africastalking.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-white/70 underline underline-offset-2 transition-colors hover:text-sun-300"
-            >
-              Africa&apos;s Talking
-            </a>
-            · Settlement in{" "}
-            <span className="text-white/70">USDC</span> via Circle
+            Settlement in <span className="text-white/70">USDC</span> on Arc Mainnet, testnet on
+            Arc Testnet
           </p>
           <a
             href="https://x.com/siribraheem33"

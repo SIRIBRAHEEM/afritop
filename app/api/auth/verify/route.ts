@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyMessage, getAddress } from "viem";
 import {
+  authConfigured,
   verifySignedNonce,
   safeEqualMessages,
   setSessionCookie,
@@ -26,12 +27,15 @@ function requestHost(request: Request): string {
  * Body: { address, message, signature, nonceToken }
  *
  * 1. The nonce token must be authentic + unexpired (server-pinned issuedAt).
- * 2. The message must match — byte-for-byte — what this server would have
+ * 2. The message must match - byte-for-byte - what this server would have
  *    signed for this address, nonce and domain (kills signature-replay).
- * 3. The signature must recover to `address` (pure ECDSA — no RPC needed).
+ * 3. The signature must recover to `address` (pure ECDSA - no RPC needed).
  * On success an HTTP-only session cookie is set.
  */
 export async function POST(request: Request) {
+  if (!authConfigured()) {
+    return json(503, { error: "Sign-in is temporarily unavailable. Please try again shortly." });
+  }
   try {
     const body = await request.json();
     const { address, message, signature, nonceToken } = body;

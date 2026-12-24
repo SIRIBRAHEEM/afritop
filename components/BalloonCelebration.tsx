@@ -69,8 +69,8 @@ export function BalloonCelebration() {
   const [active, setActive] = useState(true);
 
   useEffect(() => {
-    // Longest balloon run is ~13s + 2.4s delay — give the last ones room to finish.
-    const t = window.setTimeout(() => setActive(false), 16_500);
+    // Longest balloon run is ~13s + 2.4s delay - give the last ones room to finish.
+    const t = window.setTimeout(() => setActive(false), 8_000);
     return () => window.clearTimeout(t);
   }, []);
 

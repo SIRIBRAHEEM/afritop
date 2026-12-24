@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   COUNTRIES,
@@ -21,12 +21,13 @@ import {
   formatUsd,
   toUsd,
 } from "@/lib/fx";
-import { cn, isValidPhone, isValidMeter, normalizePhone } from "@/lib/utils";
+import { cn, isValidPhone, isValidMeter, normalizeRecipient } from "@/lib/utils";
 import { BrandMark } from "@/components/BrandMark";
 import { ServiceIcon } from "@/components/ui/ServiceIcon";
 import { CountryFlag } from "@/components/ui/CountryFlag";
 import { saveReceipt, updateReceipt } from "@/lib/receipt-journal";
-import { USDC_CHAINS } from "@/lib/chains";
+import { getUsdcChain, parseArcNetwork } from "@/lib/chains";
+import { NetworkToggle, useNetworkMode } from "@/components/NetworkMode";
 import {
   confirmUsdcPayment,
   connectWith,
@@ -41,14 +42,51 @@ import {
   type DetectedWallet,
 } from "@/lib/web3";
 
-export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolean; delivery: DeliveryReport }) {
+function initialService(params: URLSearchParams): ServiceId {
+  const s = params.get("service");
+  return SERVICES.some((x) => x.id === s) ? (s as ServiceId) : "airtime";
+}
+
+function initialCountry(params: URLSearchParams): string {
+  const c = params.get("country")?.toUpperCase();
+  return c && getCountry(c) ? c : "NG";
+}
+
+export function BuyFlow({
+  paymentsEnabled: mainnetPaymentsEnabled,
+  testnetPaymentsEnabled,
+  delivery,
+}: {
+  paymentsEnabled: boolean;
+  testnetPaymentsEnabled: boolean;
+  delivery: DeliveryReport;
+}) {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const {
+    network,
+    chain: payChain,
+    isTestnet,
+    setNetwork,
+    setPaymentLocked,
+  } = useNetworkMode();
+  const paymentsEnabled = isTestnet ? testnetPaymentsEnabled : mainnetPaymentsEnabled;
   const cancelled = searchParams.get("cancelled") === "1";
 
-  const [service, setService] = useState<ServiceId>("airtime");
-  const [countryCode, setCountryCode] = useState("NG");
-  const [providerId, setProviderId] = useState<string>("mtn");
+  // A shared testnet link can land here through client-side navigation, after
+  // the provider has already mounted. Honour its network parameter.
+  useEffect(() => {
+    const linkedNetwork = parseArcNetwork(searchParams.get("network"));
+    if (linkedNetwork && linkedNetwork !== network) setNetwork(linkedNetwork);
+  }, [network, searchParams, setNetwork]);
+
+  // Deep links like /buy?service=data&country=gh preselect the form.
+  const [service, setService] = useState<ServiceId>(() => initialService(searchParams));
+  const [countryCode, setCountryCode] = useState(() => initialCountry(searchParams));
+  const [providerId, setProviderId] = useState<string>(() => {
+    const c = getCountry(initialCountry(searchParams))!;
+    return initialService(searchParams) === "electricity" ? c.distributors[0].id : c.networks[0].id;
+  });
   const [recipient, setRecipient] = useState("");
   const [amount, setAmount] = useState("");
   const [quick, setQuick] = useState<number | undefined>();
@@ -57,7 +95,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
   const [error, setError] = useState<string | null>(null);
   const [payStage, setPayStage] = useState<string | null>(null);
   // Set once the wallet has broadcast a USDC transfer that the server hasn't
-  // confirmed yet — powers the "payment sent, still confirming" recovery UI.
+  // confirmed yet - powers the "payment sent, still confirming" recovery UI.
   const [txRef, setTxRef] = useState<{
     orderId: string;
     txHash: string;
@@ -65,15 +103,73 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
     sender: string;
   } | null>(null);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const walletModalRef = useRef<HTMLDivElement | null>(null);
+  const walletReturnFocus = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!walletModalOpen) return;
+    walletReturnFocus.current = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const first = walletModalRef.current?.querySelector<HTMLButtonElement>("button");
+    first?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWalletModalOpen(false);
+      if (e.key !== "Tab" || !walletModalRef.current) return;
+      const focusables = Array.from(
+        walletModalRef.current.querySelectorAll<HTMLButtonElement>("button:not([disabled])"),
+      );
+      if (!focusables.length) return;
+      const firstEl = focusables[0];
+      const lastEl = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === firstEl) {
+        e.preventDefault();
+        lastEl.focus();
+      } else if (!e.shiftKey && document.activeElement === lastEl) {
+        e.preventDefault();
+        firstEl.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", onKey);
+      walletReturnFocus.current?.focus?.();
+    };
+  }, [walletModalOpen]);
   const [walletHelp, setWalletHelp] = useState(false);
 
-  // Live FX rates — the same numbers /api/checkout charges at, so the summary
+  // Once a payment starts, the mode cannot change under the order.
+  useEffect(() => {
+    setPaymentLocked(loading || Boolean(txRef));
+    return () => setPaymentLocked(false);
+  }, [loading, setPaymentLocked, txRef]);
+
+  // Live FX rates - the same numbers /api/checkout charges at, so the summary
   // shown here can never drift from the price the server computes.
   const [rates, setRates] = useState<Record<string, number> | null>(null);
   const [ratesError, setRatesError] = useState(false);
 
+  const loadRates = useCallback(async () => {
+    try {
+      const r = await fetch("/api/fx-rates");
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.rates) {
+        setRatesError(true);
+        return;
+      }
+      setRatesError(false);
+      setRates(data.rates);
+    } catch {
+      setRatesError(true);
+    }
+  }, []);
+
   useEffect(() => {
     let alive = true;
+    const refresh = window.setInterval(() => {
+      if (alive) void loadRates();
+    }, 60_000);
     fetch("/api/fx-rates")
       .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
       .then(({ ok, data }) => {
@@ -89,18 +185,16 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
       });
     return () => {
       alive = false;
+      window.clearInterval(refresh);
     };
-  }, []);
+  }, [loadRates]);
 
-  // EIP-6963 wallet discovery — re-renders when a wallet extension announces itself.
+  // EIP-6963 wallet discovery - re-renders when a wallet extension announces itself.
   const wallets = useSyncExternalStore(onWalletsChange, getDetectedWallets, () => NO_WALLETS);
 
-  // Arc mainnet — the only payment network. Payments are refused server-side
-  // when no receiver is configured (see lib/chains.ts); `paymentsEnabled`
-  // mirrors that here so this page can't promise something the server won't
-  // accept.
-  const payChain = USDC_CHAINS[0];
-
+  // The selected Arc mode comes from the global toggle. Payments are refused
+  // server-side when no receiver is configured for that mode; the matching
+  // enabled flag mirrors that here.
   const country = useMemo(() => getCountry(countryCode)!, [countryCode]);
   const providers = useMemo(
     () => (service === "electricity" ? country.distributors : country.networks),
@@ -138,17 +232,25 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
    * we can't price shows no total instead of a plausible-looking guess.
    */
   const quote = useMemo(() => {
-    if (!rates || !Number.isFinite(amountLocal)) return null;
+    // No total for an invalid amount: quoting $0.05 (the fee floor) for an
+    // empty or out-of-range form reads as a real price.
+    if (!rates || !Number.isFinite(amountLocal) || !amountValid) return null;
     const subtotal = toUsd(amountLocal, country.currency, rates);
     if (subtotal === null) return null;
     const fee = platformFee(subtotal);
     return { subtotal, fee, total: round2(subtotal + fee) };
-  }, [rates, amountLocal, country.currency]);
+  }, [rates, amountLocal, amountValid, country.currency]);
 
-  const simulatedService = routeStatus(delivery, service, country.code) === "simulated";
+  const simulatedService =
+    !isTestnet && routeStatus(delivery, service, country.code) === "simulated";
 
   const ready =
-    recipientValid && amountValid && Boolean(provider) && quote !== null && paymentsEnabled;
+    recipientValid &&
+    amountValid &&
+    Boolean(provider) &&
+    quote !== null &&
+    paymentsEnabled &&
+    !simulatedService;
 
   const step = ready ? 3 : recipientValid && amountValid ? 2 : 1;
 
@@ -158,6 +260,10 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
     setProviderId(service === "electricity" ? c.distributors[0].id : c.networks[0].id);
     setBundleId(undefined);
     setRecipient("");
+    // Amounts are in local currency - carrying NGN 1000 into Ghana as
+    // GHS 1000 would silently reprice the order by ~100x.
+    setAmount("");
+    setQuick(undefined);
   }
 
   function selectService(s: ServiceId) {
@@ -166,6 +272,11 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
     setProviderId(
       s === "electricity" ? country.distributors[0].id : country.networks[0].id,
     );
+    // A phone number must never carry over as a meter number (or the
+    // other way round) - clear both fields on a service switch.
+    setRecipient("");
+    setAmount("");
+    setQuick(undefined);
   }
 
   function pickQuick(v: number) {
@@ -173,12 +284,12 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
     setAmount(String(v));
   }
 
-  /** Click handler — the wallet popup fires immediately, then payment completes inline. */
+  /** Click handler - the wallet popup fires immediately, then payment completes inline. */
   async function handlePay() {
     if (!ready || !quote) return;
     setError(null);
     setWalletHelp(false);
-    // Several wallets installed? Let the user pick one — the modal opens
+    // Several wallets installed? Let the user pick one - the modal opens
     // synchronously on this click, so there's no popup-blocker delay.
     if (getDetectedWallets().length > 1) {
       setLoading(false);
@@ -195,7 +306,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
     setPayStage("Connecting your wallet…");
     setError(null);
     try {
-      // 1) Wallet popup immediately — before any network request.
+      // 1) Wallet popup immediately - before any network request.
       const eth = chosen?.provider ?? getDetectedWallets()[0]?.provider ?? getInjectedProvider();
       if (!eth) {
         setLoading(false);
@@ -215,6 +326,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          network,
           service,
           countryCode,
           providerId: provider!.id,
@@ -227,6 +339,26 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
       if (!res.ok) {
         throw new Error(data.error ?? "Something went wrong. Please try again.");
       }
+      if (data.network !== network || data.chainId !== payChain.chain.id) {
+        throw new Error(
+          "The order was created on a different Arc network. No payment was sent. Refresh and try again.",
+        );
+      }
+      // Pay the server-priced total, never a stale client quote. If the
+      // price moved while the form sat open, stop before money moves.
+      const serverTotal = Number(data.usdTotal);
+      if (!Number.isFinite(serverTotal) || serverTotal <= 0) {
+        throw new Error("The order total could not be confirmed. No payment was sent. Refresh and try again.");
+      }
+      if (Math.abs(serverTotal - quote.total) > 0.01) {
+        void loadRates();
+        throw new Error(
+          `The price changed to $${serverTotal.toFixed(2)} while you were checking out. No payment was sent. Review the new total and pay again.`,
+        );
+      }
+      const payTotal = serverTotal;
+      const paySubtotal = Number(data.usdSubtotal) || quote.subtotal;
+      const payFee = Number(data.fee) || quote.fee;
 
       // 4) Send the exact USDC amount on-chain.
       setPayStage("Sending USDC…");
@@ -235,16 +367,18 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
         chain: payChain.chain,
         token: payChain.usdc,
         to: data.receiver,
-        amountUsd: quote.total,
+        amountUsd: payTotal,
         address: conn.address,
       });
 
-      // Mirror the payment into the local receipt journal immediately — the
+      // Mirror the payment into the local receipt journal immediately - the
       // server store is ephemeral, so the receipt & history must not depend on it.
       saveReceipt({
         id: data.orderId,
         createdAt: new Date().toISOString(),
-        status: "paid",
+        // Broadcast is not paid: the transfer can still fail on-chain.
+        // Only the server confirmation may move this to paid/delivered.
+        status: "pending_payment",
         service,
         countryCode,
         providerId: provider!.id,
@@ -254,10 +388,12 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
         recipient,
         amountLocal,
         currency: country.currency,
-        usdTotal: quote.total,
+        usdTotal: payTotal,
         bundle: bundle ? { size: bundle.size, validity: bundle.validity } : undefined,
         txHash,
+        network,
         chainId: payChain.chain.id,
+        simulated: isTestnet,
       });
 
       // 5) Server-side on-chain verification + fulfillment (authoritative). The
@@ -278,22 +414,26 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
           providerShort: provider!.short,
           providerName: provider!.name,
           recipientLabel: service === "electricity" ? "Meter no." : "Phone",
-          recipient: normalizePhone(country.phonePrefix, recipient),
+          recipient: normalizeRecipient(service, country.phonePrefix, recipient),
           amountLocal,
           currency: country.currency,
-          usdSubtotal: quote.subtotal,
-          fee: quote.fee,
-          usdTotal: quote.total,
+          usdSubtotal: paySubtotal,
+          fee: payFee,
+          usdTotal: payTotal,
+          bundle: bundle ? { size: bundle.size, validity: bundle.validity } : undefined,
+          bundleId: service === "data" ? bundleId : undefined,
+          network,
+          chainId: payChain.chain.id,
         },
       });
       if (!confirm.ok) {
-        // Broadcast-but-unconfirmed → recovery panel with Check again (never pay
+        // Broadcast-but-unconfirmed -> recovery panel with Check again (never pay
         // twice). Definitive failures (tx reverted, wrong receiver…) show as a
         // plain error instead, so re-paying is safe and immediate.
         if (confirm.retryable) {
           setTxRef({ orderId: data.orderId, txHash, chainId: payChain.chain.id, sender: conn.address });
         } else {
-          // Definitive failure (e.g. the tx reverted on-chain) — reflect it.
+          // Definitive failure (e.g. the tx reverted on-chain) - reflect it.
           updateReceipt(data.orderId, { status: "failed" });
         }
         setError(confirm.error);
@@ -302,10 +442,17 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
         return;
       }
       updateReceipt(data.orderId, {
-        status: "delivered",
+        // Mirror the authoritative server status - a confirmed payment can
+        // still be processing or failed at the vendor.
+        status:
+          confirm.status === "delivered" || confirm.status === "failed" || confirm.status === "processing"
+            ? confirm.status
+            : "paid",
         token: confirm.token,
         message: confirm.message,
         simulated: confirm.simulated,
+        network,
+        chainId: payChain.chain.id,
       });
       setTxRef(null);
       router.push(`/success?orderId=${data.orderId}`);
@@ -326,10 +473,15 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
       const confirm = await confirmUsdcPayment(txRef);
       if (!confirm.ok) throw new Error(confirm.error);
       updateReceipt(txRef.orderId, {
-        status: "delivered",
+        status:
+          confirm.status === "delivered" || confirm.status === "failed" || confirm.status === "processing"
+            ? confirm.status
+            : "paid",
         token: confirm.token,
         message: confirm.message,
         simulated: confirm.simulated,
+        network: getUsdcChain(txRef.chainId)?.network ?? network,
+        chainId: txRef.chainId,
       });
       setTxRef(null);
       router.push(`/success?orderId=${txRef.orderId}`);
@@ -345,7 +497,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
 
   return (
     <div className="relative bg-paper">
-      {/* Liquid blobs clipped to the page — keeps the sticky summary working */}
+      {/* Liquid blobs clipped to the page - keeps the sticky summary working */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
         <span
           className="liquid-blob"
@@ -356,14 +508,18 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
           style={{ background: "radial-gradient(circle, rgba(255,93,143,0.75), rgba(255,93,143,0.14))", width: 340, height: 340, right: -120, top: "40%", opacity: 0.2, animationDelay: "9s" }}
         />
       </div>
-      <div className="relative mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
+      <div className="relative mx-auto max-w-6xl px-4 py-10 pb-28 sm:px-6 sm:py-14 lg:pb-14">
         <div className="animate-fade-up">
-          <p className="text-sm font-bold uppercase tracking-widest text-brand-600">Buy top-up</p>
+          <p className="text-sm font-bold uppercase tracking-widest text-brand-600">
+            {isTestnet ? "Arc Testnet" : "Buy top-up"}
+          </p>
           <h1 className="mt-2 font-display text-h2 font-semibold text-ink-900">
-            What are we topping up?
+            {isTestnet ? "Try the full flow, free" : "What are we topping up?"}
           </h1>
           <p className="mt-2 text-ink-500">
-            Pick a service, enter the details, pay in USDC and it lands in seconds.
+            {isTestnet
+              ? "Pick a service and pay with test USDC on Arc Testnet. No real top-up is sent."
+              : "Pick a service, enter the details, pay in USDC and it lands in seconds."}
           </p>
         </div>
 
@@ -409,7 +565,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
         </ol>
 
         <div className="mt-10 grid gap-10 lg:grid-cols-[1.5fr_1fr]">
-          {/* ── Form ── */}
+          {/* Form */}
           <div className="space-y-10">
             {/* Service */}
             <section>
@@ -438,9 +594,9 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                     <span>
                       <span className="block text-sm font-extrabold text-ink-900">{s.label}</span>
                       <span className="block text-xs text-ink-400">{s.tagline}</span>
-                      {routeStatus(delivery, s.id, country.code) === "simulated" && (
+                      {(isTestnet || routeStatus(delivery, s.id, country.code) === "simulated") && (
                         <span className="mt-1 inline-block border border-ink-950 bg-sun-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sun-800">
-                          Simulated delivery
+                          {isTestnet ? "Testnet delivery" : "Simulated delivery"}
                         </span>
                       )}
                     </span>
@@ -451,7 +607,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
 
             {/* Country */}
             <section>
-              <SectionTitle n={2} title="Choose a country" done={step >= 2} />
+              <SectionTitle n={2} title="Choose a country" done />
               <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {COUNTRIES.map((c) => (
                   <button
@@ -480,7 +636,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
               <SectionTitle
                 n={3}
                 title={service === "electricity" ? "Choose your power utility" : "Choose your network"}
-                done={step >= 2}
+                done={Boolean(provider)}
               />
               <div className="mt-4 flex flex-wrap gap-2.5">
                 {providers.map((p) => {
@@ -515,7 +671,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                     recipientValid
                       ? "ring-2 ring-brand-400 shadow-md"
                       : recipient
-                        ? "ring-2 ring-red-300"
+                        ? "ring-2 ring-red-500"
                         : "focus-within:ring-2 focus-within:ring-brand-400 focus-within:shadow-md",
                   )}
                 >
@@ -527,6 +683,10 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                   <input
                     type="text"
                     inputMode={service === "electricity" ? "numeric" : "tel"}
+                    autoComplete={service === "electricity" ? "off" : "tel-national"}
+                    aria-label={service === "electricity" ? "Meter number" : "Phone number"}
+                    aria-invalid={recipient.length > 0 && !recipientValid}
+                    aria-describedby={recipient && !recipientValid ? "recipient-error" : undefined}
                     value={recipient}
                     onChange={(e) => setRecipient(e.target.value)}
                     placeholder={service === "electricity" ? "e.g. 46230198765" : phonePlaceholder}
@@ -538,7 +698,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                         <path d="M20 6 9 17l-5-5" />
                       </svg>
                     ) : recipient ? (
-                      <svg viewBox="0 0 24 24" className="size-5 text-red-400" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                      <svg viewBox="0 0 24 24" className="size-5 text-red-500 dark:text-red-400" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                         <circle cx="12" cy="12" r="9" />
                         <path d="M12 8v4M12 16h.01" />
                       </svg>
@@ -546,9 +706,9 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                   </span>
                 </div>
                 {recipient && !recipientValid && (
-                  <p className="mt-2 text-xs font-semibold text-red-500 dark:text-red-400">
+                  <p id="recipient-error" role="alert" className="mt-2 text-xs font-semibold text-red-500 dark:text-red-400">
                     {service === "electricity"
-                      ? "Enter a valid meter number (6–20 digits)."
+                      ? "Enter a valid meter number (6-20 digits)."
                       : `Enter a valid ${country.name} number with ${country.phoneDigits} digits after ${country.phonePrefix}, e.g. ${phonePlaceholder}.`}
                   </p>
                 )}
@@ -609,8 +769,12 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                   <div className="mt-3 flex items-center gap-3">
                     <span className="font-mono text-lg font-bold text-ink-900">{country.currencySymbol}</span>
                     <input
-                      type="number"
+                      type="text"
                       inputMode="numeric"
+                      pattern="[0-9]*"
+                      aria-label="Custom amount"
+                      aria-invalid={amount.length > 0 && !amountValid}
+                      aria-describedby={amount.length > 0 && !amountValid ? "amount-error" : undefined}
                       value={amount}
                       onChange={(e) => {
                         setAmount(e.target.value);
@@ -620,14 +784,19 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                       className="w-full max-w-xs bg-surface px-4 py-3 text-base font-bold text-ink-900 shadow-sm outline-none transition-all placeholder:font-semibold placeholder:text-ink-300 focus:ring-2 focus:ring-brand-400 focus:shadow-md"
                     />
                   </div>
+                  <p className="mt-2 text-xs font-medium text-ink-500">
+                    {service === "airtime"
+                      ? `Between ${formatLocal(country.minAirtime, country.currency)} and ${formatLocal(country.maxAirtime, country.currency)}`
+                      : `Between ${formatLocal(country.minElectricity, country.currency)} and ${formatLocal(country.maxElectricity, country.currency)}`}
+                  </p>
                   {!Number.isFinite(amountLocal) && amount.length > 0 && (
-                    <p className="mt-2 text-xs font-semibold text-red-500 dark:text-red-400">Enter a valid amount.</p>
+                    <p id="amount-error" role="alert" className="mt-2 text-xs font-semibold text-red-500 dark:text-red-400">Enter a valid amount.</p>
                   )}
                   {Number.isFinite(amountLocal) && amount.length > 0 && !amountValid && (
-                    <p className="mt-2 text-xs font-semibold text-red-500 dark:text-red-400">
+                    <p id="amount-error" role="alert" className="mt-2 text-xs font-semibold text-red-500 dark:text-red-400">
                       {service === "airtime"
-                        ? `Range: ${formatLocal(country.minAirtime, country.currency)} – ${formatLocal(country.maxAirtime, country.currency)}`
-                        : `Range: ${formatLocal(country.minElectricity, country.currency)} – ${formatLocal(country.maxElectricity, country.currency)}`}
+                        ? `Range: ${formatLocal(country.minAirtime, country.currency)} - ${formatLocal(country.maxAirtime, country.currency)}`
+                        : `Range: ${formatLocal(country.minElectricity, country.currency)} - ${formatLocal(country.maxElectricity, country.currency)}`}
                     </p>
                   )}
                 </div>
@@ -635,12 +804,44 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
             </section>
           </div>
 
-          {/* ── Summary ── */}
+          {/* Summary */}
           <aside className="lg:sticky lg:top-24 lg:self-start">
             <div className="glass-strong p-6">
-              <h2 className="text-sm font-bold uppercase tracking-widest text-ink-400">Order summary</h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-sm font-bold uppercase tracking-widest text-ink-400">Order summary</h2>
+                <span
+                  className={
+                    isTestnet
+                      ? "border-2 border-ink-950 bg-sun-300 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-night"
+                      : "border-2 border-ink-950 bg-emerald-700 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white shadow-hard-sm"
+                  }
+                >
+                  {isTestnet ? "Testnet" : "Live"}
+                </span>
+              </div>
+              <p className="mb-2 mt-4 text-xs font-extrabold uppercase tracking-widest text-ink-500">
+                Arc network
+              </p>
+              <NetworkToggle variant="full" />
+              {isTestnet && (
+                <p className="mt-3 border-2 border-ink-950 bg-sun-50 px-3 py-2.5 text-xs font-semibold leading-relaxed text-sun-800">
+                  Arc Testnet: pay with test USDC and get your receipt. No real
+                  airtime, data or electricity will be delivered.{" "}
+                  {payChain.faucetUrl && (
+                    <a
+                      href={payChain.faucetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-extrabold underline underline-offset-2"
+                    >
+                      Get test USDC
+                    </a>
+                  )}
+                </p>
+              )}
 
               <div className="mt-4 space-y-3 text-sm">
+                <Row label="Network" value={payChain.label} />
                 <Row
                   label="Service"
                   icon={<ServiceIcon id={service} className="size-4" />}
@@ -652,7 +853,13 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                   value={country.name}
                 />
                 {provider && <Row label="Provider" value={provider.short} />}
-                {recipientValid && <Row label={service === "electricity" ? "Meter" : "Phone"} value={recipient} mono />}
+                {recipient.length > 0 && (
+                  <Row
+                    label={service === "electricity" ? "Meter" : "Phone"}
+                    value={normalizeRecipient(service, country.phonePrefix, recipient)}
+                    mono
+                  />
+                )}
                 {bundle && <Row label="Bundle" value={`${bundle.size} · ${bundle.validity}`} />}
                 {Number.isFinite(amountLocal) && amountValid && (
                   <Row
@@ -665,18 +872,18 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
               </div>
 
               <div className="mt-5 space-y-2 pt-4 text-sm">
-                <Row label="Subtotal" value={quote ? formatUsd(quote.subtotal) : "—"} mono />
-                <Row label="Platform fee (1.5%)" value={quote ? formatUsd(quote.fee) : "—"} mono />
+                <Row label="Subtotal" value={quote ? formatUsd(quote.subtotal) : "-"} mono />
+                <Row label="Platform fee (1.5%)" value={quote ? formatUsd(quote.fee) : "-"} mono />
                 <div className="flex items-center justify-between pt-2">
                   <span className="font-display text-lg font-bold text-ink-900">Total</span>
                   <span className="font-mono text-xl font-extrabold text-brand-700">
-                    {quote ? formatUsd(quote.total) : "—"}
+                    {quote ? formatUsd(quote.total) : "-"}
                   </span>
                 </div>
                 <p className="pt-1 text-xs font-medium leading-relaxed text-ink-500">
                   {rates ? (
                     <>
-                      Charged in USDC · live rate 1 USD ≈{" "}
+                      {isTestnet ? "Charged in test USDC" : "Charged in USDC"} · live rate 1 USD ≈{" "}
                       <span className="font-mono font-bold text-ink-600">
                         {effectiveRate(rates[country.currency] ?? 0).toLocaleString("en-US", {
                           maximumFractionDigits: country.currency === "NGN" ? 0 : 2,
@@ -686,7 +893,16 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                       (mid-market + {(FX_SPREAD * 100).toFixed(0)}%)
                     </>
                   ) : ratesError ? (
-                    "Live exchange rates are unavailable right now, so we can't quote a price. Please try again in a few minutes."
+                    <>
+                      Live exchange rates are unavailable right now, so we can&apos;t quote a price.{" "}
+                      <button
+                        type="button"
+                        onClick={() => void loadRates()}
+                        className="font-bold text-brand-700 underline underline-offset-2 hover:text-brand-600"
+                      >
+                        Retry rates
+                      </button>
+                    </>
                   ) : (
                     "Loading the live exchange rate…"
                   )}
@@ -720,7 +936,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                       {loading ? "Checking…" : "Check again"}
                     </button>
                     <a
-                      href={payChain.explorerTx(txRef.txHash)}
+                      href={(getUsdcChain(txRef.chainId) ?? payChain).explorerTx(txRef.txHash)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="bg-surface px-4 py-2 text-xs font-bold text-ink-700 shadow-sm transition-colors hover:shadow-md"
@@ -774,8 +990,8 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                 <div className="mt-4 border-2 border-ink-950 bg-red-50 px-4 py-3 text-sm font-semibold leading-relaxed text-red-700 animate-fade-in dark:bg-red-500/15 dark:text-red-400">
                   <p className="font-bold">Payments are temporarily unavailable.</p>
                   <p className="mt-1">
-                    We can&apos;t take USDC on Arc at the moment, so checkout is disabled.
-                    Please try again later.
+                    We can&apos;t take USDC on {payChain.label} at the moment, so checkout is
+                    disabled. Please try again later.
                   </p>
                 </div>
               )}
@@ -802,11 +1018,13 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                     <Spinner /> {payStage ?? "Preparing checkout…"}
                   </>
                 ) : ready && quote && !txRef ? (
-                  <>Pay {formatUsd(quote.total)} with USDC</>
+                  <>Pay {formatUsd(quote.total)} {isTestnet ? "test USDC" : "with USDC"}</>
                 ) : txRef ? (
                   "Payment sent. Check again above"
                 ) : !paymentsEnabled ? (
                   "Payments are unavailable right now"
+                ) : simulatedService ? (
+                  "Not available yet"
                 ) : recipientValid && amountValid && !quote ? (
                   "Waiting for a live price…"
                 ) : (
@@ -819,7 +1037,7 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
                   <rect x="4" y="10" width="16" height="11" rx="2" />
                   <path d="M8 10V7a4 4 0 0 1 8 0v3" />
                 </svg>
-                Secure checkout by Circle · USDC
+                {isTestnet ? "Testnet checkout · test USDC on Arc Testnet" : "Secure checkout · USDC on Arc Mainnet"}
               </p>
             </div>
 
@@ -834,13 +1052,56 @@ export function BuyFlow({ paymentsEnabled, delivery }: { paymentsEnabled: boolea
         </div>
       </div>
 
-      {/* Wallet chooser — shown when several wallets are installed */}
+      {/* Mobile sticky pay bar - mirrors the summary Pay button so checkout
+          is reachable without scrolling past all five sections. */}
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-ink-950 bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-ink-400">Total</p>
+            <p className="truncate font-display text-lg font-bold text-ink-950">
+              {quote ? `${formatUsd(quote.total)} ${isTestnet ? "test USDC" : "USDC"}` : "-"}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!ready || loading || Boolean(txRef)}
+            onClick={handlePay}
+            className={cn(
+              "flex flex-1 items-center justify-center gap-2 px-4 py-3.5 text-sm font-extrabold transition-all",
+              ready && !loading && !txRef
+                ? "btn-cta border-2 border-ink-950 bg-night text-white"
+                : "cursor-not-allowed border-2 border-ink-950 bg-ink-100 text-ink-400",
+            )}
+          >
+            {loading ? (
+              <>
+                <Spinner /> {payStage ?? "Preparing…"}
+              </>
+            ) : ready && quote && !txRef ? (
+              <>Pay {formatUsd(quote.total)}{isTestnet ? " test USDC" : ""}</>
+            ) : simulatedService ? (
+              "Not available yet"
+            ) : (
+              "Complete details to pay"
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Wallet chooser - shown when several wallets are installed */}
       {walletModalOpen && (
         <div
           className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"
           onClick={() => setWalletModalOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setWalletModalOpen(false);
+          }}
         >
           <div
+            ref={walletModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Choose a wallet"
             className="w-full max-w-sm border-2 border-ink-950 bg-surface p-6 animate-pop"
             onClick={(e) => e.stopPropagation()}
           >
@@ -903,7 +1164,7 @@ function CheckMark({ className }: { className?: string }) {
   );
 }
 
-/** Corner sticker that marks a card as selected — night tile with a lime check. */
+/** Corner sticker that marks a card as selected - night tile with a lime check. */
 function SelectedCheck() {
   return (
     <span className="absolute -right-1.5 -top-1.5 z-10 grid size-6 place-items-center border-2 border-ink-950 bg-night text-sun-300">

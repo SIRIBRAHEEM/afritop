@@ -2,25 +2,38 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { PartyPopper } from "lucide-react";
 import { formatLocal, formatUsd } from "@/lib/fx";
-import { getUsdcChain } from "@/lib/chains";
+import {
+  ARC_MAINNET_CHAIN_ID,
+  ARC_TESTNET_CHAIN_ID,
+  explorerTxUrl,
+  orderNetwork,
+} from "@/lib/chains";
 import { StatusChip } from "@/components/StatusChip";
 import { BalloonCelebration } from "@/components/BalloonCelebration";
 import { ReceiptActions } from "@/components/ReceiptActions";
-import type { ReceiptEntry } from "@/lib/receipt-journal";
+import { orderToEntry, saveReceipt, type ReceiptEntry } from "@/lib/receipt-journal";
+import type { Order } from "@/lib/store";
 
-function txExplorerLink(txHash: string, chainId?: number): string {
-  const chain = chainId ? getUsdcChain(chainId) : undefined;
-  return chain ? chain.explorerTx(txHash) : `https://explorer.arc.io/tx/${txHash}`;
+function txExplorerLink(entry: ReceiptEntry): string {
+  const chainId =
+    entry.chainId ??
+    (orderNetwork(entry) === "testnet" ? ARC_TESTNET_CHAIN_ID : ARC_MAINNET_CHAIN_ID);
+  return explorerTxUrl(entry.txHash ?? "", chainId);
 }
 
-/** One receipt card — used by /success (server order or journal fallback). */
+/** One receipt card - used by /success (server order or journal fallback). */
 export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
   const delivered = entry.status === "delivered";
   const failed = entry.status === "failed";
-  // A simulated delivery is NOT a delivery. Never let the celebratory state
-  // imply the customer received something a real partner issued.
-  const simulated = delivered && Boolean(entry.simulated);
+  const network = orderNetwork(entry);
+  const isTestnet = network === "testnet";
+  // A simulated mainnet delivery is NOT a delivery. A testnet order that
+  // completed shows as delivered on Arc Testnet, with the network named on
+  // the receipt so it is never mistaken for a mainnet top-up.
+  const simulated = delivered && Boolean(entry.simulated) && !isTestnet;
   const trulyDelivered = delivered && !simulated;
 
   return (
@@ -51,7 +64,7 @@ export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
           <div
             className={
               simulated
-                ? "border-b-2 border-ink-950 bg-sun-600 px-7 py-10 text-center text-white"
+                ? "border-b-2 border-ink-950 bg-sun-300 px-7 py-10 text-center text-night"
                 : delivered
                   ? "border-b-2 border-ink-950 bg-night px-7 py-10 text-center text-white"
                   : failed
@@ -61,12 +74,13 @@ export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
           >
             {trulyDelivered && (
               <span className="mb-4 inline-flex items-center gap-1.5 border-2 border-night bg-sun-300 px-4 py-1.5 text-xs font-extrabold uppercase tracking-widest text-night">
-                🎉 Payment successful
+                <PartyPopper className="size-3.5" aria-hidden="true" />
+                Payment successful
               </span>
             )}
-            {simulated && (
+            {(simulated) && (
               <span className="mb-4 inline-flex items-center gap-1.5 border-2 border-night bg-sun-300 px-4 py-1.5 text-xs font-extrabold uppercase tracking-widest text-night">
-                Simulated delivery
+                {"Simulated delivery"}
               </span>
             )}
             <span className="relative mx-auto grid size-16 place-items-center">
@@ -99,29 +113,37 @@ export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
               {trulyDelivered
                 ? "Delivered!"
                 : simulated
-                  ? "Not delivered"
+                    ? "Not delivered"
                   : failed
                     ? "Delivery failed"
-                    : "Payment received"}
+                    : entry.status === "pending_payment"
+                      ? "Awaiting confirmation"
+                      : "Payment received"}
             </h1>
-            <p className="mx-auto mt-2 max-w-sm text-sm text-white/80">
+            <p className={`mx-auto mt-2 max-w-sm text-sm ${(simulated) ? "text-night/80" : "text-white/80"}`}>
               {trulyDelivered
                 ? `Your ${formatLocal(entry.amountLocal, entry.currency)} ${entry.providerShort} ${
                     entry.service
-                  } top-up has been delivered to ${entry.recipient}.`
-                : simulated
-                  ? `We took your payment, but this ${entry.service} top-up was NOT delivered. No vending partner is connected yet, so nothing was issued for ${entry.recipient}. Contact support for a refund.`
+                  } top-up has been delivered${isTestnet ? " on Arc Testnet" : ""} to ${entry.recipient}.`
+                  : simulated
+                      ? `We took your payment, but this ${entry.service} top-up was NOT delivered. No vending partner is connected yet, so nothing was issued for ${entry.recipient}. Contact support for a refund.`
                   : failed
                     ? "We couldn't complete the delivery. Your payment will be reviewed. Please contact support."
-                    : "Your payment was received and is being processed."}
+                    : entry.status === "pending_payment"
+                      ? "We have not confirmed this payment on-chain yet. Use Check again below - do not pay twice."
+                      : "Your payment was received and is being processed."}
             </p>
           </div>
 
           {/* Body */}
           <div className="px-7 py-7">
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm font-bold">
+            <dl className="grid grid-cols-1 gap-x-6 gap-y-4 text-sm font-bold min-[420px]:grid-cols-2">
               <Detail label="Order" value={entry.id} mono />
-              <Detail label="Status" value={<StatusChip status={entry.status} />} />
+              <Detail label="Status" value={<StatusChip status={entry.status} simulated={simulated} testnet={isTestnet} />} />
+              <Detail
+                label="Network"
+                value={isTestnet ? "Arc Testnet" : "Arc Mainnet"}
+              />
               <Detail label="Service" value={entry.service} capitalize />
               <Detail label="Provider" value={entry.providerName} />
               <Detail label={entry.recipientLabel} value={entry.recipient} mono />
@@ -140,22 +162,24 @@ export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
             {/* Electricity token */}
             {entry.token && (
               <div className="mt-5 border-2 border-ink-950 bg-night p-5 text-center">
-                <p className="text-xs font-bold uppercase tracking-widest text-ink-500">
-                  Recharge token · 20 digits
+                <p className="text-xs font-bold uppercase tracking-widest text-white/60">
+                  {isTestnet ? "Testnet recharge token · not valid on a meter" : "Recharge token · 20 digits"}
                 </p>
-                <p className="mt-3 font-mono text-2xl font-bold tracking-[0.15em] text-sun-300 sm:text-3xl">
+                <p className="mt-3 break-all font-mono text-xl font-bold tracking-[0.15em] text-sun-300 sm:text-3xl">
                   {entry.token}
                 </p>
                 <div className="mt-4 flex justify-center">
                   <CopyButton token={entry.token} />
                 </div>
-                <p className="mt-4 text-xs leading-relaxed text-ink-400">
-                  Enter this token on your meter to credit your account. Keep it safe.
+                <p className="mt-4 text-xs leading-relaxed text-white/60">
+                  {isTestnet
+                    ? "This token is for Arc Testnet only. Do not enter it on a real meter."
+                    : "Enter this token on your meter to credit your account. Keep it safe."}
                 </p>
               </div>
             )}
 
-            {entry.message && (delivered || simulated) && (
+            {entry.message && (delivered || simulated || failed || entry.status === "processing") && (
               <p className="mt-5 border-2 border-ink-950 bg-sun-50 px-4 py-3 text-xs leading-relaxed text-sun-800">
                 <svg viewBox="0 0 24 24" className="mr-1.5 inline size-3.5 -mt-0.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <circle cx="12" cy="12" r="9" />
@@ -166,25 +190,35 @@ export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
             )}
 
             <div className="mt-5 flex items-center justify-between border-2 border-ink-950 bg-ink-50/70 px-4 py-3 text-sm">
-              <span className="font-bold text-ink-900">Paid</span>
+              <span className="font-bold text-ink-900">
+                {entry.status === "paid" || entry.status === "processing" || delivered
+                  ? isTestnet
+                    ? "Paid in test USDC"
+                    : "Paid"
+                  : "Total"}
+              </span>
               <span className="font-mono text-base font-extrabold text-brand-700">
                 {formatUsd(entry.usdTotal)}
                 <span className="ml-2 text-xs font-semibold text-ink-400">
-                  {entry.paymentMethod === "circle" ? "USDC · Circle" : "USDC · wallet"}
+                  {entry.paymentMethod === "circle"
+                    ? "USDC · Circle"
+                    : isTestnet
+                      ? "test USDC · wallet"
+                      : "USDC · wallet"}
                 </span>
               </span>
             </div>
 
-            {entry.txHash && entry.chainId && (
+            {entry.txHash && (
               <div className="mt-4 flex items-center justify-between border-2 border-ink-950 bg-ink-50 px-4 py-3 text-sm">
                 <span className="font-semibold text-ink-500">On-chain receipt</span>
                 <a
-                  href={txExplorerLink(entry.txHash, entry.chainId)}
+                  href={txExplorerLink(entry)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 font-bold text-brand-700 hover:text-brand-600 hover:underline"
                 >
-                  View transaction
+                  View on {isTestnet ? "Arc Testnet" : "Arc Mainnet"} explorer
                   <svg viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M7 17 17 7M8 7h9v9" />
                   </svg>
@@ -192,12 +226,16 @@ export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
               </div>
             )}
 
+            {!delivered && !failed && entry.status !== "cancelled" && (
+              <CheckAgainButton orderId={entry.id} />
+            )}
+
             <div className="mt-7 flex flex-col gap-3 sm:flex-row">
               <Link
-                href="/buy"
+                href={isTestnet ? "/buy?network=testnet" : "/buy"}
                 className="btn-cta flex-1 border-2 border-ink-950 bg-night px-6 py-3.5 text-center text-sm font-bold text-white transition-all hover:-translate-y-0.5 hover:bg-ink-800"
               >
-                Buy another top-up
+                {"Buy another top-up"}
               </Link>
               <Link
                 href="/transactions"
@@ -209,7 +247,7 @@ export function ReceiptCard({ entry }: { entry: ReceiptEntry }) {
           </div>
         </div>
 
-        {/* Download / share — shown once the receipt is real */}
+        {/* Download / share - shown once the receipt is real */}
         {delivered && (
           <ReceiptActions receiptId={`afritop-receipt-${entry.id}`} entry={entry} />
         )}
@@ -235,6 +273,54 @@ function Detail({
       <dd className={`mt-1 text-sm font-bold text-ink-900 ${mono ? "font-mono" : ""} ${capitalize ? "capitalize" : ""}`}>
         {value}
       </dd>
+    </div>
+  );
+}
+
+/**
+ * Re-check a non-terminal order against the server and refresh the
+ * receipt. This is the "Check again" the FAQ and docs promise - it never
+ * re-pays, it only re-reads the order state.
+ */
+function CheckAgainButton({ orderId }: { orderId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function check() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await fetch(`/api/orders/${orderId}`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      const order = data?.order as Order | undefined;
+      if (order) {
+        saveReceipt(orderToEntry(order));
+        router.refresh();
+        if (order.status === "pending_payment" || order.status === "paid" || order.status === "processing") {
+          setNote("Still confirming on-chain. Wait a few seconds and check again - do not pay twice.");
+        }
+      } else {
+        setNote("We could not find this order on the server yet. Wait a few seconds and check again.");
+      }
+    } catch {
+      setNote("Network error while checking. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-5">
+      <button
+        type="button"
+        onClick={() => void check()}
+        disabled={busy}
+        className="btn-cta w-full border-2 border-ink-950 bg-night px-6 py-3.5 text-sm font-bold text-white transition-all hover:-translate-y-0.5 hover:bg-ink-800 disabled:cursor-wait disabled:opacity-70"
+      >
+        {busy ? "Checking…" : "Check again"}
+      </button>
+      {note && <p className="mt-2 text-center text-xs font-semibold text-ink-500">{note}</p>}
     </div>
   );
 }

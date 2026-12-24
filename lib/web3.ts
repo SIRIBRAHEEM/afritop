@@ -42,30 +42,30 @@ export const WALLET_INSTALLS = [
   {
     name: "MetaMask",
     color: "#F6851B",
-    iconUrl: "https://upload.wikimedia.org/wikipedia/commons/3/36/MetaMask_Fox.svg",
+    iconUrl: "/wallets/metamask.svg",
     url: "https://metamask.io/download/",
   },
   {
     name: "Coinbase Wallet",
     color: "#0052FF",
-    iconUrl: "https://www.google.com/s2/favicons?domain=coinbase.com&sz=128",
+    iconUrl: "/wallets/coinbase.png",
     url: "https://www.coinbase.com/wallet",
   },
   {
     name: "Trust Wallet",
     color: "#0500FF",
-    iconUrl: "https://www.google.com/s2/favicons?domain=trustwallet.com&sz=128",
+    iconUrl: "/wallets/trust.png",
     url: "https://trustwallet.com/download",
   },
   {
     name: "Rabby",
     color: "#8697FF",
-    iconUrl: "https://www.google.com/s2/favicons?domain=rabby.io&sz=128",
+    iconUrl: "/wallets/rabby.png",
     url: "https://rabby.io",
   },
 ] as const;
 
-/* ── EIP-6963 discovery ─────────────────────────────────────── */
+/* EIP-6963 discovery */
 
 let detected: DetectedWallet[] = [];
 let subscribed: Array<() => void> = [];
@@ -103,13 +103,13 @@ export function getDetectedWallets(): DetectedWallet[] {
   return detected;
 }
 
-/** Legacy fallback — the wallet that claimed `window.ethereum`. */
+/** Legacy fallback - the wallet that claimed `window.ethereum`. */
 export function getInjectedProvider(): EIP1193Provider | null {
   if (typeof window === "undefined") return null;
   return (window as { ethereum?: EIP1193Provider }).ethereum ?? null;
 }
 
-/* ── Connection primitives ───────────────────────────────────── */
+/* Connection primitives */
 
 /** Ask the wallet to reveal accounts (this is what pops the wallet UI). */
 export async function connectWith(provider: EIP1193Provider): Promise<WalletConnection> {
@@ -167,7 +167,7 @@ export async function ensureChain(provider: EIP1193Provider, chain: Chain): Prom
 }
 
 /**
- * Reject `p` if it hasn't settled within `ms` — the UI must never hang forever
+ * Reject `p` if it hasn't settled within `ms` - the UI must never hang forever
  * waiting on an external party (e.g. a wallet that can't reach its RPC).
  */
 export function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
@@ -224,7 +224,7 @@ export async function sendUsdcPayment(opts: {
 const TRANSIENT_CONFIRM_RE = /still settling|not indexed|wait a moment|couldn't find that transaction/i;
 
 /**
- * POST /api/confirm-usdc — server-side on-chain verification + fulfillment.
+ * POST /api/confirm-usdc - server-side on-chain verification + fulfillment.
  * Retries a few times on transient "still settling" errors, so a slow public
  * RPC on Arc doesn't fail a payment that the wallet already broadcast.
  */
@@ -234,10 +234,18 @@ export async function confirmUsdcPayment(opts: {
   chainId: number;
   sender: string;
   attempts?: number;
-  /** Client journal entry — lets the server rebuild the order if its ephemeral store lost it. */
+  /** Client journal entry - lets the server rebuild the order if its ephemeral store lost it. */
   order?: unknown;
 }): Promise<
-  | { ok: true; token?: string; message?: string; simulated?: boolean }
+  | {
+      ok: true;
+      token?: string;
+      message?: string;
+      simulated?: boolean;
+      /** Authoritative server order status - the journal must mirror this,
+       *  never assume "delivered" just because confirmation succeeded. */
+      status?: string;
+    }
   | { ok: false; error: string; retryable: boolean }
 > {
   const attempts = opts.attempts ?? 3;
@@ -268,6 +276,7 @@ export async function confirmUsdcPayment(opts: {
           token: data?.order?.token,
           message: data?.order?.message,
           simulated: Boolean(data?.order?.simulated),
+          status: typeof data?.order?.status === "string" ? data.order.status : undefined,
         };
       }
       lastError = data?.error ?? "The payment couldn't be confirmed. Please try again.";
@@ -277,7 +286,7 @@ export async function confirmUsdcPayment(opts: {
       retryable = TRANSIENT_CONFIRM_RE.test(lastError);
       if (!retryable) return { ok: false, error: lastError, retryable: false };
     } catch {
-      // Network hiccup — the payment may well have gone through; retry.
+      // Network hiccup - the payment may well have gone through; retry.
       lastError = "Network error while confirming the payment. Please try again.";
       retryable = true;
     }

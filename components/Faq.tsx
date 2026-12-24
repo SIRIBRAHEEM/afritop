@@ -6,11 +6,11 @@ import { cn } from "@/lib/utils";
 const FAQS = [
   {
     q: "How fast is delivery?",
-    a: "Airtime credits hit the number in seconds. Electricity tokens are generated the moment your USDC payment settles on-chain, usually well under a minute.",
+    a: "Once your USDC payment confirms on Arc, delivery is sent straight away. Most top-ups land in under a minute, but network or provider delays can make it take longer. Routes without a live partner are blocked before payment on mainnet, and Arc Testnet uses test USDC and sends no real top-up.",
   },
   {
     q: "What is USDC and why do I pay with it?",
-    a: "USDC is a stablecoin issued by Circle, always worth 1 US dollar. You pay straight from your own wallet (MetaMask, Coinbase, Trust or Rabby) on Arc. No bank card, no hidden exchange margins.",
+    a: "USDC is a stablecoin issued by Circle, always worth 1 US dollar. You pay straight from your own wallet (MetaMask, Coinbase, Trust or Rabby) on Arc. No bank card needed, and the exchange rate and fee are shown before you pay.",
   },
   {
     q: "Which countries and networks do you support?",
@@ -22,7 +22,7 @@ const FAQS = [
   },
   {
     q: "What if my top-up doesn't arrive?",
-    a: "Every payment is confirmed on-chain, and you can re-check your receipt or start a new payment from the history page. If a transaction failed on-chain, nothing was charged and you can simply try again.",
+    a: "Open your receipt and tap Check again - it re-reads your payment on-chain and finishes the top-up if it settled. If a transaction failed on-chain, nothing was charged and you can simply try again. If a paid order could not be delivered, contact support from your receipt and we will review it for a refund.",
   },
 ];
 
@@ -39,6 +39,8 @@ export function Faq() {
               type="button"
               onClick={() => setOpen(isOpen ? null : i)}
               aria-expanded={isOpen}
+              id={`faq-button-${i}`}
+              aria-controls={`faq-panel-${i}`}
               className={cn(
                 "flex w-full items-center justify-between gap-4 px-5 py-5 text-left transition-all duration-200 hover:-translate-y-0.5 sm:px-6",
                 isOpen ? "glass-strong" : "glass",
@@ -57,6 +59,10 @@ export function Faq() {
               </span>
             </button>
             <div
+              id={`faq-panel-${i}`}
+              role="region"
+              aria-labelledby={`faq-button-${i}`}
+              hidden={!isOpen}
               className={cn(
                 "grid transition-[grid-template-rows] duration-300 ease-out",
                 isOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
